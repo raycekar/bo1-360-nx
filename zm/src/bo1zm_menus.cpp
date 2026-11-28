@@ -841,8 +841,11 @@ void SyncSettings() {
 
 }  // namespace
 
+REXCVAR_DEFINE_BOOL(bo1zm_menus, true, "BO1", "The PC PORT SETTINGS pages and the cheat settings (off: the game's menus)");
+
 namespace bo1zm {
 void MenusTick(uint8_t* base) {
+  if (!REXCVAR_GET(bo1zm_menus)) return;
   static uint32_t frame = 0;
   if (++frame % 30 != 15) return;  // twice a second, between the options ticks
   g_base = base;

@@ -31,6 +31,7 @@
 #endif
 #include <windows.h>
 
+#include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/input/script/script_input_driver.h>
 #include <rex/logging.h>
@@ -94,21 +95,21 @@ struct RegisterDvarPipe {
       auto it = g_dvars.find(Lower(name));
       if (it == g_dvars.end() || !g_base) return "error unknown dvar " + name;
       const uint32_t flags = __builtin_bswap32(*reinterpret_cast<uint32_t*>(g_base + it->second + 12));
-      // Domain at +72: int min/max (+72/+76), float min/max (+72/+76).
+      // +24 current, +40 latched, +56 reset (16 bytes each), domain at +88: int / float min and max (+88/+92).
       auto u32 = [&](uint32_t a) { return __builtin_bswap32(*reinterpret_cast<uint32_t*>(g_base + a)); };
       const uint32_t type = u32(it->second + 16);
       std::string domain;
       if (type == 5) {
-        domain = fmt::format(", range {}..{}", int32_t(u32(it->second + 72)), int32_t(u32(it->second + 76)));
+        domain = fmt::format(", range {}..{}", int32_t(u32(it->second + 88)), int32_t(u32(it->second + 92)));
       } else if (type == 1) {
-        uint32_t lo = u32(it->second + 72), hi = u32(it->second + 76);
+        uint32_t lo = u32(it->second + 88), hi = u32(it->second + 92);
         float flo, fhi;
         std::memcpy(&flo, &lo, 4);
         std::memcpy(&fhi, &hi, 4);
         domain = fmt::format(", range {}..{}", flo, fhi);
       }
-      return fmt::format("{} = {} (reset {}, flags {:X}{})", name, DvarValueText(g_base, it->second, 24),
-                         DvarValueText(g_base, it->second, 56), flags, domain);
+      return fmt::format("{} = {} (reset {}, flags {:X}{}) @{:08X}", name, DvarValueText(g_base, it->second, 24),
+                         DvarValueText(g_base, it->second, 56), flags, domain, it->second);
     });
   }
 } g_register_dvar_pipe;
@@ -194,6 +195,13 @@ bool DvarNumber(const std::string& name, double* out) {
 }
 }  // namespace bo1zm
 
+// The one place the player limit is set: everything past 4 (lobby, scripts, HUD) reads this value, so going from 8
+// to more is a settings change, not a code change.
+REXCVAR_DEFINE_INT32(bo1zm_max_clients, 4, "BO1",
+                     "Experiment: players allowed in a Zombies game (the engine registers 1..4; above 4 is untested; "
+                     "18 is the Multiplayer engine's maximum)")
+    .range(4, 18);
+
 REX_EXTERN(__imp__sub_8237AD78);
 REX_HOOK_RAW(sub_8237AD78) {  // Dvar_RegisterVariant
   const uint32_t name_ptr = ctx.r3.u32;
@@ -201,7 +209,18 @@ REX_HOOK_RAW(sub_8237AD78) {  // Dvar_RegisterVariant
   if (name_ptr && ctx.r3.u32) {
     std::lock_guard lock(g_dvar_mutex);
     g_base = base;
-    g_dvars[Lower(reinterpret_cast<const char*>(base + name_ptr))] = ctx.r3.u32;
+    const std::string name = Lower(reinterpret_cast<const char*>(base + name_ptr));
+    g_dvars[name] = ctx.r3.u32;
+    // Experiment (bo1zm_max_clients): the engine registers com_maxclients and party_maxplayers with the range 1..4.
+    // Raise the range's max and the value (current, latched, reset) to see how far the engine goes past 4.
+    const int max_clients = REXCVAR_GET(bo1zm_max_clients);
+    if (max_clients > 4 && (name == "com_maxclients" || name == "party_maxplayers")) {
+      const uint32_t d = ctx.r3.u32;
+      auto w32 = [&](uint32_t a, uint32_t v) { *reinterpret_cast<uint32_t*>(base + a) = __builtin_bswap32(v); };
+      w32(d + 92, uint32_t(max_clients));
+      for (uint32_t off : {24u, 40u, 56u}) w32(d + off, uint32_t(max_clients));
+      REXLOG_WARN("bo1zm: {} raised to {} (experiment, bo1zm_max_clients)", name, max_clients);
+    }
   }
 }
 
