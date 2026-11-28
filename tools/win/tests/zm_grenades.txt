@@ -1,0 +1,18 @@
+# In game (after zm_solo_kino.txt): throw a grenade (RB) every 6 s, 5 times, looking a different way each time.
+stick 0 R 1 0 400
+press 0 RB 300
+wait 6000
+shot dev\out\nade1.png
+stick 0 R 1 0 400
+press 0 RB 300
+wait 6000
+stick 0 R 1 0 400
+press 0 RB 300
+wait 6000
+stick 0 R 1 0 400
+press 0 RB 300
+wait 6000
+shot dev\out\nade4.png
+stick 0 R 1 0 400
+press 0 RB 300
+wait 6000

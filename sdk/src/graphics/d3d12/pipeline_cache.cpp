@@ -64,6 +64,9 @@ REXCVAR_DEFINE_INT32(d3d12_pipeline_creation_threads, -1, "GPU/D3D12",
 REXCVAR_DEFINE_BOOL(d3d12_tessellation_wireframe, false, "GPU/D3D12",
                     "Render tessellation as wireframe");
 
+REXCVAR_DEFINE_BOOL(log_new_pipelines, false, "GPU/D3D12",
+                    "Log every pipeline created during play (shader hashes, depth bias)");
+
 namespace rex::graphics::d3d12 {
 
 namespace {
@@ -1039,6 +1042,13 @@ bool PipelineCache::ConfigurePipeline(
     }
   }
   PROFILE_PIPELINE_CACHE_MISS();
+  if (REXCVAR_GET(log_new_pipelines)) {
+    REXGPU_INFO("[new-pipeline] {:016X} vs {:016X}/{:016X} ps {:016X}/{:016X} bias {} {} rt0 {:08X} n={}",
+                hash, description.vertex_shader_hash, description.vertex_shader_modification,
+                description.pixel_shader_hash, description.pixel_shader_modification,
+                description.depth_bias, description.depth_bias_slope_scaled,
+                *reinterpret_cast<const uint32_t*>(&description.render_targets[0]), pipelines_.size());
+  }
 
   Pipeline* new_pipeline = new Pipeline;
   std::memcpy(&new_pipeline->description, &runtime_description, sizeof(runtime_description));
