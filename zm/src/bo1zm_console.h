@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <string>
 
 namespace bo1zm {
@@ -10,4 +11,6 @@ uint32_t FindDvar(const std::string& name);
 bool DvarNumber(const std::string& name, double* out);
 // Called at the start of every game frame on the main thread (bo1zm_options.cpp: keeps settings applied).
 void OptionsTick();
+// Called at the start of every game frame on the main thread (bo1zm_menus.cpp: the in-game PC PORT SETTINGS page).
+void MenusTick(uint8_t* base);
 }  // namespace bo1zm

@@ -13,8 +13,8 @@ Focus: Zombies with **four-player local split screen**, and Multiplayer. Campaig
   players works** (~50 and ~43 fps on an RTX 3060 laptop; the 360 allowed 2).
 - **Multiplayer** (`mp/`, `default_mp.xex`): plays; solo 58-60 fps, 4-player split screen ~25 fps.
 - **System Link** works (tested with two copies on one PC); internet play with a join code is in, not yet tested.
-- **Port extras**: graphics presets (lowest to ultra), god mode, "BUILDING SHADERS" text. In-game options/cheats
-  pages are in progress.
+- **Port extras**: graphics presets (lowest to ultra), god mode, "BUILDING SHADERS" text. Zombies: Options >
+  PC PORT SETTINGS in the game's own menus (graphics preset, god mode; god mode also in the pause menu's Options).
 
 Details, settings and findings: [docs/pc-port-notes.md](docs/pc-port-notes.md). Research:
 [docs/4p-zombies-research.md](docs/4p-zombies-research.md).

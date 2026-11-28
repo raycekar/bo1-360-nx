@@ -1,0 +1,37 @@
+# From "Press START" to Options > PC PORT SETTINGS; set GRAPHICS one step up (XBOX 360 -> HIGH) and GOD MODE on.
+press 0 START
+wait 4000
+press 0 DOWN
+wait 400
+press 0 DOWN
+wait 400
+press 0 DOWN
+wait 400
+press 0 A
+wait 3000
+press 0 UP
+wait 400
+press 0 UP
+wait 400
+press 0 UP
+wait 1000
+shot dev\out\ps_options.png
+press 0 A
+wait 3000
+shot dev\out\ps_page.png
+# A edits a row (arrows), RIGHT changes the value, A confirms.
+press 0 A
+wait 600
+press 0 RIGHT
+wait 600
+press 0 A
+wait 1000
+press 0 DOWN
+wait 600
+press 0 A
+wait 600
+press 0 RIGHT
+wait 600
+press 0 A
+wait 1500
+shot dev\out\ps_changed.png

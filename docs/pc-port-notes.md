@@ -22,7 +22,7 @@ RTX 3060 Laptop, Windows 11, 1280x720 windowed.
 | `bo1zm_local_players` | 4 | Split-screen players in Zombies (2-4) |
 | `bo1zm_pmem_extra_mb` | 48 | Extra MB for the game's 427 MB physical-memory pool (4 players on Kino ran 576 KB short) |
 | `bo1zm_graphics_preset` | 360 | lowest / low / 360 / high / ultra (below) |
-| `bo1zm_god` | false | God mode (script patch of player_damage_override) |
+| `bo1zm_god` | false | God mode (dvar checked by the damage script, switchable in a match) |
 | `bo1zm_splitscreen_fog` | true | false = full view distance in split screen |
 | `show_shader_progress` | true | "BUILDING SHADERS" at the top while pipelines are built |
 | `readback_memexport` | false (app default) | CPU readback of shader memexport; on cost a GPU sync per draw |
@@ -107,6 +107,7 @@ Tried without gain or with glitches:
 | `[Com_Error]`, `[Sys_Error]`, `[OutOfMemory]` (on) | engine errors with callers (the 360 relaunch hides them otherwise) |
 | `net_system_link_trace`, `net_system_link_dump` | System Link packets (the dump with their first bytes) |
 
-## Work in progress
+## In-game settings
 
-In-game Options/Cheats pages: see [menus-research.md](menus-research.md).
+Zombies: Options > PC PORT SETTINGS (graphics preset, god mode) and pause menu > Options > GOD MODE, in the game's own
+menus; choices are saved in `bo1zm_menu.txt` beside the exe. How: [menus-research.md](menus-research.md).

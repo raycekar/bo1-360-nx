@@ -1,58 +1,67 @@
-# In-game menu pages for the port: research notes
+# In-game menu pages for the port
 
-Goal (user's choice): the port's Graphics / Cheats pages inside BO1's own menus, as bo2-360-nx does in BO2's Lua menus.
+Goal (user's choice): the port's settings inside BO1's own menus, as bo2-360-nx does in BO2's Lua menus.
 
-## What is in place (zm)
+## What is in place (zm, `zm/src/bo1zm_menus.cpp`)
 
-- `bo1zm_console.cpp`: `QueueCommand(line)` runs a console line on the main thread at the start of the next frame
-  (hook on Com_Frame TU11 `sub_82315590` -> Cmd_ExecuteSingleCommand `sub_823112E0(localClient, controller, text)`).
-  `FindDvar` / `DvarNumber` read dvars (registry from Dvar_RegisterVariant `sub_8237AD78`). Test pipe commands:
-  `cmd <line>`, `dvar <name>`.
-- A console `set <name> <value>` creates a dvar that does not exist yet, so menu rows can be bound to port dvars
-  (`bo1zm_ui_*`) that `bo1zm_options.cpp` reads every half second and applies.
-- `bo1zm_options.cpp`: graphics presets (lowest/low/360/high/ultra) as a cvar; the menu will drive it.
+- **Options > PC PORT SETTINGS** (front end): the Options row that was STEREOSCOPIC 3D SETTINGS opens the page that was
+  `options_3d`, rewritten as the port's page:
+  - GRAPHICS: LOWEST / LOW / XBOX 360 / HIGH / ULTRA (dvar `bo1zm_graphics` -> `bo1zm_graphics_preset`)
+  - GOD MODE: OFF / ON (dvar `bo1zm_god`, live: see below)
+- **Pause menu > Options** (in a match, single and split screen): the hidden 3D-crosshair row of `ingameoptions` /
+  `ingameoptions_splitscreen` becomes GOD MODE.
+- Choices apply at once and are saved in `bo1zm_menu.txt` beside the exe (read at the next start; they override the
+  toml values of `bo1zm_graphics_preset` / `bo1zm_god`).
+- God mode is live: `maps/_zombiemode::player_damage_override` gets `if(GetDvarInt(#"bo1zm_god"))return 0;` as its
+  first statement (the room comes from tightening the spacing of the function's first lines, same length and line
+  count; `bo1zm_script_patch.cpp`).
+- Test pipe: `cmd openmenu options_3d` opens the page directly (from the main menu, once it has focus).
+  `tools/win/menu_probe.py` lists the pool (`scan '*'`), a menu's items (`items <name|address>`) and one item in depth
+  (`item <address>`: expressions, event scripts, choice list).
 
-## The Options menu (Zombies front end)
+## How BO1 (360, TU11) keeps its menus
 
-Rows: GRAPHIC CONTENT, LOOK INVERSION, CONTROLLER VIBRATION, AIM ASSIST, STICK LAYOUT, BUTTON LAYOUT, LOOK
-SENSITIVITY, PLAYER NAME INDICATOR, SUBTITLES, SAFE AREA, AUDIO SETTINGS, BRIGHTNESS, STEREOSCOPIC 3D SETTINGS, SELECT
-SAVE DEVICE, CREDITS. STEREOSCOPIC 3D SETTINGS opens `options_3d` (2 rows under a long caution text): too small to
-reuse, but the row itself is the natural place to open the port's page (3D means nothing on a PC).
+- Menus are compiled assets (menuDef / itemDef; event handlers are text scripts) in `frontend.zone` and the UI zones
+  of a match (`patch_ui.zone`, ...). There is no .menu text to patch at load as with GSC.
+- menuDef_t slots live in a fixed pool in the exe's data (424 bytes each; one slot at 8288CF68). Free slots hold a
+  pointer to the next free slot. `open <name>` finds menus through the asset table (16-byte entries, type 0x17 =
+  menu).
+- **Two copies** of a loaded menu sit in the pool: the asset (items in the zone, A2.../B00...) and a live copy the UI
+  builds from it (items in the UI heap, B38...; the items' `parent` points at the live copy). The UI draws the live
+  copy; the port patches both.
 
-## Compiled menus (360, T5)
+### Layouts (360 differs from the PC structs in OpenAssetTools' T5_Assets.h: per-client arrays have 4 entries)
 
-Menus are compiled assets (menuDef / itemDef structures) in `frontend.zone`, overridden by `patch_ui.zone`
-(MP: `ui_mp.zone`, `patch_ui_mp.zone`); there is no .menu text to patch at load as with GSC.
+| Struct | Size | Fields (offset) |
+|---|---|---|
+| windowDef_t | 176 | name 0, rect 4 (x, y, w, h, horz, vert), rectClient 28, group 52, style 56, borderSize 76, staticFlags 80, dynamicFlags[4] 84, nextTime 100, foreColor 104, backColor 120, borderColor 136, outlineColor 152, rotation 168, background 172 |
+| menuDef_t | 424 | window 0, font 176, fullScreen 180, ui3dWindowId 184, itemCount 188, fontIndex 192, cursorItem[4] 196, fadeCycle 212, priority 216, fadeClamp 220, ..., onEvent 292, onKey 296, visibleExp 300, showBits 320, hideBits 328, allowedBinding 336, soundName 340, focusColor 352, disableColor 368, rectXExp 384, rectYExp 400, items 416 |
+| itemDef_s | 280 | window 0, type 176, dataType 180, imageTrack 184, dvar 188, dvarTest 192, enableDvar 196, dvarFlags 200, typeData 204, parent 208, rectExpData 212, visibleExp 216, showBits 232, hideBits 240, forecolorAExp 248, ui3dWindowId 264, onEvent 268, animInfo 272 |
+| textDef_s | 140 | textRect[4] 0, alignment 96, fontEnum 100, itemFlags 104, textAlignMode 108, textalignx 112, textaligny 116, textscale 120, textStyle 124, text 128, textExp 132, textTypeData 136 |
+| focusItemDef_s | 8 | onKey 0, multiDef* 4 (the multiDef follows inline) |
+| multiDef_s | 396 | dvarList[32] 0 (labels), dvarStr[32] 128 (values), dvarValue[32] 256, count 384, actionOnEnterPressOnly 388, strDef 392 |
+| ExpressionStatement | 16 | filename 0, line 4, numRpn 8, rpn 12; rpn entry 12 bytes {type (0 constant, 1 command, 3 end), dataType (0 int, 1 float, 2 string), value} |
+| GenericEventHandler | 12 | name 0 ("action", "onFocus", "leaveFocus", ...), script 4, next 8 |
+| GenericEventScript | 44 | prerequisites 0, condition 4 (ExpressionStatement), type 20, fireOnTrue 24, action 28 (text), blockID 32, constructID 36, next 40 |
 
-From `work/ff/patch_ui.zone` (decoded zone, big-endian, pointers to inline data are 0xFFFFFFFF):
-- An item's window name is inline text (`options_2` at 0xff6e2), followed by window fields (rect floats such as
-  0x41b00000 = 22.0, 0x3ea147ae = 0.315).
-- The label is inline text: `@MENU_LOOK_INVERSION_CAPS` (localized reference).
-- Event handlers are **text scripts**, e.g. onFocus:
-  `play "uin_navigation_over" ; setLocalVarInt ui_highlight 2 ; setLocalVarString ui_choicegroup "options" ;
-   execnow ui_animate options "options_2" highlightOn 0 ; ; execNow set ui_hint_text "@MENU_LOOK_INVERSION_DESC" ;
-   execNow set ui_show_arrow 1 ;`
-  and the matching onLeave text. So a cloned row can get new behaviour by pointing its script strings at new text.
+Item types: 1 text, 2 image, 3 button, 10 multi (choice row). A row in these menus is ~6 items: two backgrounds, the
+"select" prompt, the label (text expression with one string constant, plus a highlighted copy shown when
+`localVarInt(ui_highlight)` equals the row's number) and the multi item.
 
-## Plan
+### What a row rewrite touches
 
-1. In memory, after the UI zone loads: find the Options menuDef (by its name / by walking the UI's menu list), map
-   menuDef_t / itemDef_t field offsets on the live structures (compare against the zone dump above).
-2. Clone it as `bo1zm_options` (guest heap): new title, rows rewritten (label, bound dvar, choice list, hint text),
-   unused rows hidden. Register it so `open bo1zm_options` works.
-3. Point STEREOSCOPIC 3D SETTINGS (label and action) at the new page.
-4. Pages: GRAPHICS (preset, then per-item), CHEATS (god mode, infinite ammo, speed, jump, FOV, third person, game
-   speed, ...). Values in port dvars applied by bo1zm_options.cpp; saved in user/bo1zm_settings.txt.
+- Label: the string constant in the label items' text expressions (`@MENU_STEREO_3D_CAPS` -> "GRAPHICS").
+- Choices: the multi item's dvar (+188) and its multiDef (labels, values, count, strDef = 1 for string values,
+  actionOnEnterPressOnly = 0 so A edits the value in place: with 1, A ran the row's action instead).
+- Hint line: the onFocus script's `execNow set ui_hint_text "@KEY"` (a new action string).
+- Visibility: rows tied to 3D test `dvarbool(r_stereo3DOn)` / `r_stereo3DAvailable` in their visible expressions and
+  script conditions; on the port's pages those constants read `bo1zm_one` (a dvar set to 1).
+- The 3D row's action opened the `options_3d_on/off` confirmation popups: removed.
 
-## Live memory (Zombies, front end loaded; test pipe `find` / `findptr` / `peek`)
+## Next
 
-- The label `@MENU_LOOK_INVERSION_CAPS` sits at A2251DFC and A2571CA4 (the two UI zones; addresses change per run).
-- A2251DEC points at the first copy's label: the label field holds a pointer to inline text right after the item
-  data. Nearby fields: a pointer to the source file name (`ui\ingame_options.menu`, so this copy is the in-match
-  Options), its line (0x17B = 379), pointers to the event-handler blocks, the rect floats (22.0, 0.315).
-- Next: walk back to the item's start (the window name `options_2` and its rect), find the next item (same layout)
-  to get the item size, then the menuDef that holds the item pointer array.
-
-Open questions: where the dvar binding and the choice list (dvarStrList) sit in itemDef_t; how the UI finds a menu by
-name (menu list in uiInfo / the loaded MenuList assets); whether the front end and the in-match pause menu use the
-same Options asset.
+- More rows: clone a row's 6 items (and their expressions, scripts and multiDef) into a larger item array for the page
+  (more graphics settings, cheats: infinite ammo, speed, jump, FOV, third person). The live copy is rebuilt from the
+  asset when a zone loads, so the clone has to be applied to both.
+- GRAPHICS in the pause menu (only GOD MODE is there now: the in-match options have a single hidden 3D row).
+- Multiplayer (`bo1mp`): same approach on its options menus.
