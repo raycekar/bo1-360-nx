@@ -367,7 +367,14 @@ void CommandProcessor::WriteRegister(uint32_t index, uint32_t value) {
 
   // Volatile for the WAIT_REG_MEM loop.
   const_cast<volatile uint32_t&>(regs.values[index]) = value;
-  if (!regs.GetRegisterInfo(index)) {
+  // Which registers are known, worked out once: GetRegisterInfo is a switch over every register with a guarded local
+  // static per case, and this runs on every register write (~10 % of the GPU thread at 4 split-screen views).
+  static const std::vector<bool> known_registers = [&regs] {
+    std::vector<bool> known(RegisterFile::kRegisterCount);
+    for (uint32_t i = 0; i < RegisterFile::kRegisterCount; ++i) known[i] = regs.GetRegisterInfo(i) != nullptr;
+    return known;
+  }();
+  if (!known_registers[index]) {
     REXGPU_DEBUG("GPU: Write to unknown register ({:04X} = {:08X})", index, value);
   }
 

@@ -3462,12 +3462,30 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
     // happens between Xenia submissions.
     ID3D12CommandAllocator* command_allocator =
         command_allocator_writable_first_->command_allocator;
+    const auto replay_start = std::chrono::steady_clock::now();
     command_allocator->Reset();
     command_list_->Reset(command_allocator, nullptr);
     deferred_command_list_.Execute(command_list_, command_list_1_);
     command_list_->Close();
     ID3D12CommandList* execute_command_lists[] = {command_list_};
     direct_queue->ExecuteCommandLists(1, execute_command_lists);
+    {
+      // [replay]: time replaying the recorded commands into the D3D12 list and submitting it, per 10 s (how much of
+      // the GPU thread's time a second recording thread could take over).
+      static double replay_ms = 0;
+      static uint32_t submissions = 0;
+      static auto window = std::chrono::steady_clock::now();
+      const auto now = std::chrono::steady_clock::now();
+      replay_ms += std::chrono::duration<double, std::milli>(now - replay_start).count();
+      ++submissions;
+      if (now - window >= std::chrono::seconds(10)) {
+        REXGPU_INFO("[replay] 10 s: {} submissions, {:.0f} ms replaying + submitting ({:.1f} %)", submissions,
+                    replay_ms, replay_ms / 100.0);
+        replay_ms = 0;
+        submissions = 0;
+        window = now;
+      }
+    }
     command_allocator_writable_first_->last_usage_submission = submission_current_;
     if (command_allocator_submitted_last_) {
       command_allocator_submitted_last_->next = command_allocator_writable_first_;
