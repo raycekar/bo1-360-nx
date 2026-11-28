@@ -109,5 +109,6 @@ Tried without gain or with glitches:
 
 ## In-game settings
 
-Zombies: Options > PC PORT SETTINGS (graphics preset, god mode) and pause menu > Options > GOD MODE, in the game's own
+Zombies: Options > PC PORT SETTINGS (graphics preset, god mode, infinite ammo, FOV, move speed, jump height, unlimited
+sprint, third person) and pause menu > Options > GOD MODE, in the game's own
 menus; choices are saved in `bo1zm_menu.txt` beside the exe. How: [menus-research.md](menus-research.md).

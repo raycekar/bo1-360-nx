@@ -68,31 +68,64 @@ std::string Compact(std::string_view in) {
   return out;
 }
 
+// Inserts `code` at `at`; the room comes from tightening the spacing of the following lines (up to ~1200 bytes,
+// whole lines, same length and line count, so later offsets and line numbers do not move).
+bool InsertCompacting(char* text, size_t len, size_t at, std::string_view code) {
+  std::string_view all(text, len);
+  size_t end = at;
+  std::string patched;
+  for (size_t window : {1200u, 2400u, 4000u}) {  // the smallest stretch that makes room
+    end = std::min(len, at + window);
+    while (end > at && text[end - 1] != '\n') --end;
+    if (end <= at) return false;
+    patched = std::string(code) + Compact(all.substr(at, end - at));
+    if (patched.size() <= end - at) break;
+  }
+  if (patched.size() > end - at) {
+    REXLOG_WARN("bo1zm: script insert needs {} bytes, tightening {} bytes freed {}: \"{}\"", code.size(), end - at,
+                end - at - (patched.size() - code.size()), std::string(all.substr(at, std::min<size_t>(160, end - at))));
+    return false;
+  }
+  const size_t last_nl = patched.find_last_of('\n');  // pad before the last newline
+  patched.insert(last_nl == std::string::npos ? patched.size() : last_nl, (end - at) - patched.size(), ' ');
+  std::memcpy(text + at, patched.data(), patched.size());
+  return true;
+}
+
 // God mode (dvar bo1zm_god, switched live from the PC PORT SETTINGS page): maps/_zombiemode::player_damage_override
 // gets "if(GetDvarInt(#"bo1zm_god"))return 0;" as its first statement, so players take no damage while the dvar is 1
-// (zombies, falls, explosions, their own grenades). The room for it comes from tightening the spacing of the
-// function's first lines (same length, same line count).
+// (zombies, falls, explosions, their own grenades).
 void PatchGodMode(char* text, size_t len) {
   std::string_view all(text, len);
   const size_t def = all.find("\nplayer_damage_override(");
   if (def == std::string_view::npos) return;
   const size_t brace = all.find('{', def);
   if (brace == std::string_view::npos || brace - def > 400) return;
-  const size_t start = brace + 1;
-  size_t end = std::min(len, start + 1200);
-  while (end > start && text[end - 1] != '\n') --end;  // whole lines only
-  constexpr std::string_view kInsert = "if(GetDvarInt(#\"bo1zm_god\"))return 0;";
-  const std::string patched = std::string(kInsert) + Compact(all.substr(start, end - start));
-  if (patched.size() > end - start) {
+  if (InsertCompacting(text, len, brace + 1, "if(GetDvarInt(#\"bo1zm_god\"))return 0;"))
+    REXLOG_INFO("bo1zm: god mode check added to player_damage_override (dvar bo1zm_god)");
+  else
     REXLOG_WARN("bo1zm: no room in player_damage_override for the god mode check");
+}
+
+// Infinite ammo (dvar bo1zm_ammo): player_monitor_travel_dist runs for every player and wakes every 0.1 s; while the
+// dvar is 1 it also fills the clip of the weapon in hand (the engine's player_sustainAmmo does not stop the clip from
+// emptying in Zombies).
+void PatchInfiniteAmmo(char* text, size_t len) {
+  std::string_view all(text, len);
+  const size_t def = all.find("\nplayer_monitor_travel_dist(");
+  if (def == std::string_view::npos) return;
+  const size_t wait = all.find("wait .1;", def);
+  if (wait == std::string_view::npos || wait - def > 300) {
+    REXLOG_WARN("bo1zm: player_monitor_travel_dist found but not its wait; infinite ammo not added");
     return;
   }
-  // Pad before the region's last newline so the line count stays the same.
-  std::string padded = patched;
-  const size_t last_nl = padded.find_last_of('\n');
-  padded.insert(last_nl == std::string::npos ? padded.size() : last_nl, (end - start) - patched.size(), ' ');
-  std::memcpy(text + start, padded.data(), padded.size());
-  REXLOG_INFO("bo1zm: god mode check added to player_damage_override (dvar bo1zm_god)");
+  constexpr std::string_view kCode =
+      "if(GetDvarInt(#\"bo1zm_ammo\")){w=self GetCurrentWeapon();if(w!=\"none\")self SetWeaponAmmoClip(w,"
+      "WeaponClipSize(w));}";
+  if (InsertCompacting(text, len, wait + 8, kCode))
+    REXLOG_INFO("bo1zm: infinite ammo check added to player_monitor_travel_dist (dvar bo1zm_ammo)");
+  else
+    REXLOG_WARN("bo1zm: no room in player_monitor_travel_dist for the infinite ammo check");
 }
 
 void PatchSplitscreenFog(char* text, size_t len) {
@@ -118,5 +151,8 @@ REX_HOOK_RAW(sub_824267F0) {  // Scr_AddSourceBuffer
 
   if (!REXCVAR_GET(bo1zm_splitscreen_fog) && (name == "maps/_utility" || name == "maps\\_utility"))
     PatchSplitscreenFog(text, len);
-  if (name == "maps/_zombiemode" || name == "maps\\_zombiemode") PatchGodMode(text, len);
+  if (name == "maps/_zombiemode" || name == "maps\\_zombiemode") {
+    PatchGodMode(text, len);
+    PatchInfiniteAmmo(text, len);
+  }
 }

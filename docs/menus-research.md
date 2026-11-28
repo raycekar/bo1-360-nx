@@ -5,9 +5,15 @@ Goal (user's choice): the port's settings inside BO1's own menus, as bo2-360-nx 
 ## What is in place (zm, `zm/src/bo1zm_menus.cpp`)
 
 - **Options > PC PORT SETTINGS** (front end): the Options row that was STEREOSCOPIC 3D SETTINGS opens the page that was
-  `options_3d`, rewritten as the port's page:
+  `options_3d`, rewritten as the port's page with 8 rows (the 2 original rows plus 6 clones, see "More rows"):
   - GRAPHICS: LOWEST / LOW / XBOX 360 / HIGH / ULTRA (dvar `bo1zm_graphics` -> `bo1zm_graphics_preset`)
   - GOD MODE: OFF / ON (dvar `bo1zm_god`, live: see below)
+  - INFINITE AMMO: OFF / ON (dvar `bo1zm_ammo`: the patched `player_monitor_travel_dist` refills the clip every 0.1 s;
+    the engine's `player_sustainAmmo` does not stop the clip from emptying in Zombies)
+  - FIELD OF VIEW 65 / 75 / 80 / 90 / 100 (`cg_fov`), MOVE SPEED normal 190 / 250 / 320 (`g_speed`), JUMP HEIGHT
+    normal 39 / 80 / 200 (`jump_height`), UNLIMITED SPRINT (`player_sprintUnlimited`), THIRD PERSON (`cg_thirdPerson`):
+    applied only in a match (`mapname` not `frontend`): the front end is a level whose main menu is drawn on a TV in
+    the 3D scene, and third person hid it. Values other than the default are kept set (maps reset some of them).
 - **Pause menu > Options** (in a match, single and split screen): the hidden 3D-crosshair row of `ingameoptions` /
   `ingameoptions_splitscreen` becomes GOD MODE.
 - Choices apply at once and are saved in `bo1zm_menu.txt` beside the exe (read at the next start; they override the
@@ -58,10 +64,34 @@ Item types: 1 text, 2 image, 3 button, 10 multi (choice row). A row in these men
   script conditions; on the port's pages those constants read `bo1zm_one` (a dvar set to 1).
 - The 3D row's action opened the `options_3d_on/off` confirmation popups: removed.
 
+## More rows (`ExpandPage`)
+
+In the live copy the UI keeps each row's 6 items and everything they point to (textDef, expressions and their RPN
+arrays, event handlers, scripts and their action text, focusItemDef + multiDef, UIAnimInfo and its animation states)
+in one contiguous block, in item order. A row is cloned by copying GOD MODE's block (from its first item to the next
+row's first item) and adding the copy's offset to every word that points inside the block. Then, per clone:
+
+- item name (the multi item's name, e.g. `options_3d_OPTION_POSITION_TWO`; the highlight animations
+  `execnow ui_animate options_3d "<name>" highlightOn/Off` find items by it) -> `options_3d_PORT_<n>`, in the items
+  and in the action text;
+- highlight number: `setLocalVarInt ui_highlight 15` in the actions and the int constant 15 in the visible
+  expressions (`localVarInt(ui_highlight) == 15` shows the black-on-white label) -> 16, 17, ...;
+- label constant, multi dvar and choices, hint;
+- position: rect y (+8), rectClient y (+32) and every animation state's rectClient y (animParamsDef_t 108 bytes,
+  rectClient at +4; UIAnimInfo: count +0, states** +4, current +8, next +116): the Default / highlightOn /
+  highlightOff / disabled states hold absolute rects.
+
+The original two rows move up the same way, and the menu gets a new item array (rows top to bottom, then the page's
+other items: navigation follows array order) and itemCount 63. Only the live copy is expanded (its items' parent is
+itself); a zone reload rebuilds it and the expansion runs again.
+
+## Script patches with no spare room
+
+Same-length GSC patches get their room from `Compact()`: spaces next to ( ) , ; = ! and indentation are removed
+outside string literals, newlines kept, the stretch padded with spaces before its last newline (1.2 KB, or up to 4 KB
+when the code is tight).
+
 ## Next
 
-- More rows: clone a row's 6 items (and their expressions, scripts and multiDef) into a larger item array for the page
-  (more graphics settings, cheats: infinite ammo, speed, jump, FOV, third person). The live copy is rebuilt from the
-  asset when a zone loads, so the clone has to be applied to both.
-- GRAPHICS in the pause menu (only GOD MODE is there now: the in-match options have a single hidden 3D row).
+- More rows in the pause menu (only GOD MODE is there now: the in-match options have a single hidden 3D row).
 - Multiplayer (`bo1mp`): same approach on its options menus.
