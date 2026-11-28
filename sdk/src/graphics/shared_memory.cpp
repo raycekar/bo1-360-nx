@@ -10,6 +10,7 @@
  */
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <utility>
 
@@ -19,6 +20,12 @@
 #include <rex/graphics/shared_memory.h>
 #include <rex/math.h>
 #include <rex/memory.h>
+#include <rex/cvar.h>
+
+REXCVAR_DEFINE_INT32(shared_memory_invalidation_pages, 64, "GPU",
+                     "Pages (4 KB) marked stale around a CPU write to GPU-used memory: 64 = 256 KB (Xenia's "
+                     "default, fewer write faults), lower = less re-uploading. Power of two, 1-64.")
+    .range(1, 64);
 
 namespace rex::graphics {
 
@@ -495,6 +502,8 @@ std::pair<uint32_t, uint32_t> SharedMemory::MemoryInvalidationCallback(
   auto global_lock = global_critical_region_.Acquire();
 
   if (!exact_range) {
+    const uint32_t original_first = page_first;
+    const uint32_t original_last = page_last;
     // Check if a somewhat wider range (up to 256 KB with 4 KB pages) can be
     // invalidated - if no GPU-written data nearby that was not intended to be
     // invalidated since it's not in sync with CPU memory and can't be
@@ -513,6 +522,14 @@ std::pair<uint32_t, uint32_t> SharedMemory::MemoryInvalidationCallback(
       gpu_written_end &= ~((uint64_t(1) << ((page_last & 63) + 1)) - 1);
       page_last =
           (page_last & ~uint32_t(63)) + (std::max(rex::tzcnt(gpu_written_end), uint8_t(1)) - 1);
+    }
+    // Narrower than the 64-page block (shared_memory_invalidation_pages): BO1 writes dynamic vertex data all
+    // over memory, and 256 KB per fault made the GPU thread re-upload ~1.9 GB/s at 4 split-screen views.
+    const uint32_t width =
+        std::bit_floor(uint32_t(std::clamp(REXCVAR_GET(shared_memory_invalidation_pages), 1, 64)));
+    if (width < 64) {
+      page_first = std::max(page_first, original_first & ~(width - 1));
+      page_last = std::min(page_last, (original_last & ~(width - 1)) + (width - 1));
     }
   }
 

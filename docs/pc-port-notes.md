@@ -9,7 +9,7 @@ RTX 3060 Laptop, Windows 11, 1280x720 windowed.
 |---|---|
 | Zombies solo, every map | ~57-60 fps with zombies (Kino, Five, Nacht, Verrückt, Shi No Numa, Der Riese, Ascension, Call of the Dead, Shangri-La, Moon) |
 | Zombies 3 players (Kino) | ~50 fps |
-| Zombies 4 players (Kino) | ~43-45 fps |
+| Zombies 4 players (Kino) | ~49-55 fps (replay thread; ~43-45 before) |
 | Multiplayer solo (Array) | 58-60 fps |
 | Multiplayer 4 players | ~25 fps |
 | System Link, two copies on one PC | Zombies host + joiner in the same match |
@@ -30,6 +30,8 @@ RTX 3060 Laptop, Windows 11, 1280x720 windowed.
 | `d3d12_adapter` | -1 | -1 now prefers the high-performance GPU (hybrid laptops ran on the iGPU before) |
 | `net_lan_address`, `net_system_link_peers` | "" | Two copies on one PC: 127.0.0.1 / 127.0.0.2, each other as peers |
 | `kernel_poll_yield` | false | SwitchToThread after an empty zero-timeout wait (BO1 polls ~200,000 times/s) |
+| `d3d12_replay_thread` | true | Fill and submit D3D12 command lists on a second thread |
+| `shared_memory_invalidation_pages` | 64 | Pages marked stale around a CPU write to GPU-used memory (keep 64 for BO1) |
 
 Graphics presets (the game's own dvars; the engine caps dynamic and shadow-casting lights at 4 and the LOD scale at
 1, so "above the 360" means detail and sharpness, not more lights):
@@ -63,7 +65,22 @@ job workers only look busy: blocked jobs are re-queued ~2.7 million times a seco
 NVIDIA driver ~23 %, WriteRegister ~10 %, UpdateBindings ~5 %, NtProtectVirtualMemory ~4 % (~3,600 write-watch faults
 a second), per-draw heap allocations ~3 %, shader lookups ~3 %, texture lookups ~4 %. 60 fps needs ~1/3 less t3 time.
 
-Replaying the recorded commands into the D3D12 command list and submitting (`[replay]` log) takes ~14-15 % of t3 at 4 views (~130 submissions/s). Plan: do that on a second thread (it owns command_list_; EndSubmission hands it the recorded list and allocator; it executes and signals submission_fence_ in order). Ordering to keep: CheckSubmissionFence queue-operation signals, UpdateTileMappings (shared memory, scaled resolve) and the presenter's own submissions must come after the worker's pending ones (a direct_queue->Wait on the submission fence, or a flush before them). The write-watch protect calls are already merged per range; the remaining cost is the fault/re-protect cycle itself.
+**Replay thread (done, `d3d12_replay_thread`, on by default).** Replaying the recorded commands into the D3D12
+command list and submitting took ~15 % of t3 at 4 views. EndSubmission now hands the recorded stream and its allocator
+to a "D3D12 Replay" thread, which fills `command_list_`, executes it and signals `submission_fence_` in order. The swap
+(before the presenter's own commands), UpdateTileMappings (shared memory, scaled resolve) and out-of-submission queue
+signals call `FlushReplay()` first. Same 4-player god-mode scene on Kino: ~50 -> ~55 fps; the replay thread is ~20 % busy.
+
+**What t3 does now** (`log_host_profile_callers=2` names two callers per sample): ~12 % copying CPU-written guest
+memory into upload buffers (`D3D12SharedMemory::UploadRanges`; `[upload]` log: ~1.9 GB/s at 4 views, ~33,000 uploads
+a second), ~6 % re-protecting those pages (`VirtualProtect`), ~8 % register writes, ~4 % UpdateBindings.
+
+Tried without gain or with glitches:
+- Narrower invalidation per write fault (`shared_memory_invalidation_pages`, default 64 = 256 KB): 16/4/1 pages
+  give 1.5-3.5x the faults for 20-45 % less upload; 4P fps drops (48 -> 39 -> 30). Kept at 64.
+- Doing the upload memcpy at replay time (on the replay thread): +3 fps but spiky, stretched geometry. The game reuses
+  dynamic vertex memory as soon as the command processor has passed the draw (fences are written back at record
+  time), so the copy has to happen while recording.
 
 ## Other fixes
 
@@ -78,7 +95,9 @@ Replaying the recorded commands into the D3D12 command list and submitting (`[re
 | Setting / log | What it shows |
 |---|---|
 | `[frames]`, `[hitch]` (on) | fps every 10 s; frames of 100 ms or more |
-| `log_host_profile` (+ `_lines`, `_thread`) | hottest host functions per thread (PDBs), busy share per thread, `[hitch-prof]` per slow frame |
+| `log_host_profile` (+ `_lines`, `_thread`, `_callers`) | hottest host functions per thread (PDBs; modules without a PDB by name), busy share per thread, `[hitch-prof]` per slow frame; `_callers=N` adds N callers for the `_thread` thread |
+| `log_new_pipelines` | each pipeline created during play (what triggers "Building shaders") |
+| `[upload]`, `[replay]` (on) | guest memory re-uploaded to the GPU per 10 s; replay thread busy time |
 | `log_wait_profile` | where guest threads block, with caller and caller's caller |
 | `log_job_counts` | job queue push / pop / take-job counts, sampled push callers |
 | `[gpu-alloc]` (on) | D3D12 resource creations per call site |

@@ -13,6 +13,7 @@
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <deque>
@@ -116,6 +117,9 @@ REXCVAR_DEFINE_STRING(log_host_profile_thread, "", "Log",
                       "With log_host_profile: list only this thread's functions (label as logged, e.g. t3)");
 REXCVAR_DEFINE_BOOL(log_host_profile_lines, false, "Log",
                     "With log_host_profile: count by source line (file:line) instead of by function");
+REXCVAR_DEFINE_INT32(log_host_profile_callers, 0, "Log",
+                     "With log_host_profile and log_host_profile_thread: also name this many callers (0-3) of each "
+                     "sample of that thread, from the unwind tables");
 REXCVAR_DEFINE_BOOL(log_frame_stats, true, "Log",
                     "Every 10 s, log the guest frame rate (frames, fps, average and worst frame time)");
 
@@ -548,6 +552,7 @@ static void HostSamplerLoop() {
   std::vector<std::pair<uint32_t, HANDLE>> threads;  // host thread id, handle
   std::unordered_map<uint32_t, std::string> thread_labels;  // host id -> "tX" (guest) or "h<id>:<description>"
   std::vector<std::pair<uint32_t, uint64_t>> samples;
+  std::vector<std::array<uint64_t, 3>> callers;  // per sample, log_host_profile_callers
   std::unordered_map<uint64_t, std::string> names;  // rip -> function
   std::unordered_map<std::string, uint32_t> counts;  // "tX name" -> samples
   std::deque<std::pair<std::chrono::steady_clock::time_point, std::string>> recent;  // last 1.5 s, for hitches
@@ -595,15 +600,44 @@ static void HostSamplerLoop() {
       listed = now;
     }
     samples.clear();
+    callers.clear();
+    const uint32_t caller_depth = uint32_t(std::clamp(REXCVAR_GET(log_host_profile_callers), 0, 3));
+    const std::string& only_thread = REXCVAR_GET(log_host_profile_thread);
     for (auto& [id, handle] : threads) {
       // Nothing that allocates or locks between suspend and resume (the thread may hold the heap lock).
+      const bool unwind = caller_depth && !only_thread.empty() && thread_labels[id] == only_thread;
       if (SuspendThread(handle) == DWORD(-1)) continue;
-      context.ContextFlags = CONTEXT_CONTROL;
+      context.ContextFlags = unwind ? CONTEXT_FULL : CONTEXT_CONTROL;
       const bool ok = GetThreadContext(handle, &context) != 0;
+      std::array<uint64_t, 3> chain = {};
+      if (ok && unwind) {
+        // Return addresses from the unwind tables (leaf functions without them: the address at rsp).
+        CONTEXT walk = context;
+        for (uint32_t d = 0; d < caller_depth; ++d) {
+          DWORD64 image_base = 0;
+          PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(walk.Rip, &image_base, nullptr);
+          if (entry) {
+            void* handler_data = nullptr;
+            DWORD64 establisher = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, walk.Rip, entry, &walk, &handler_data, &establisher,
+                             nullptr);
+          } else {
+            walk.Rip = *reinterpret_cast<const DWORD64*>(walk.Rsp);
+            walk.Rsp += 8;
+          }
+          if (!walk.Rip) break;
+          chain[d] = walk.Rip;
+        }
+      }
       ResumeThread(handle);
-      if (ok) samples.push_back({id, context.Rip});
+      if (ok) {
+        samples.push_back({id, context.Rip});
+        callers.push_back(chain);
+      }
     }
-    for (auto& [id, rip] : samples) {
+    for (size_t sample_index = 0; sample_index < samples.size(); ++sample_index) {
+      const uint32_t id = samples[sample_index].first;
+      const uint64_t rip = samples[sample_index].second;
       auto it = names.find(rip);
       if (it == names.end()) {
         alignas(8) char buffer[sizeof(SYMBOL_INFO) + 256] = {};
@@ -614,6 +648,23 @@ static void HostSamplerLoop() {
         std::string name = sym_from_addr(process, rip, &displacement, symbol)
                                ? std::string(symbol->Name)
                                : fmt::format("{:016X}", rip);
+        // Far from the nearest symbol (a module without a PDB, like a driver): name the module instead.
+        if (displacement > 0x4000 || name.size() == 16) {
+          HMODULE module = nullptr;
+          wchar_t path[MAX_PATH] = {};
+          if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                     GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                 reinterpret_cast<LPCWSTR>(rip), &module) &&
+              GetModuleFileNameW(module, path, MAX_PATH)) {
+            const wchar_t* file = path;
+            for (const wchar_t* p = path; *p; ++p) {
+              if (*p == L'/' || *p == L'\\') file = p + 1;
+            }
+            std::string module_name;
+            for (const wchar_t* p = file; *p; ++p) module_name += char(*p < 128 ? *p : '?');
+            name = fmt::format("[{}]", module_name);
+          }
+        }
         if (REXCVAR_GET(log_host_profile_lines) && sym_line) {
           // file:line from the line tables: for generated code the line shows the PowerPC instruction (comment).
           IMAGEHLP_LINE64 line = {};
@@ -630,6 +681,34 @@ static void HostSamplerLoop() {
         it = names.emplace(rip, std::move(name)).first;
       }
       std::string key = thread_labels[id] + " " + it->second;
+      for (uint64_t caller : callers[sample_index]) {
+        if (!caller) break;
+        auto c = names.find(caller);
+        if (c == names.end()) {
+          alignas(8) char buffer[sizeof(SYMBOL_INFO) + 256] = {};
+          auto* symbol = reinterpret_cast<SYMBOL_INFO*>(buffer);
+          symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+          symbol->MaxNameLen = 255;
+          DWORD64 displacement = 0;
+          std::string name = sym_from_addr(process, caller, &displacement, symbol)
+                                 ? std::string(symbol->Name)
+                                 : fmt::format("{:016X}", caller);
+          if (sym_line) {
+            IMAGEHLP_LINE64 line = {};
+            line.SizeOfStruct = sizeof(line);
+            DWORD line_displacement = 0;
+            if (sym_line(process, caller, &line_displacement, &line) && line.FileName) {
+              const char* file = line.FileName;
+              for (const char* p = line.FileName; *p; ++p) {
+                if (*p == '/' || *p == '\\') file = p + 1;
+              }
+              name += fmt::format(" {}:{}", file, line.LineNumber);
+            }
+          }
+          c = names.emplace(caller, std::move(name)).first;
+        }
+        key += " <- " + c->second;
+      }
       ++counts[key];
       recent.emplace_back(now, std::move(key));
     }

@@ -14,54 +14,30 @@
 #include <algorithm>
 #include <rex/graphics/d3d12/create_stats.h>
 #include <array>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <cstdint>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <cstring>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <iterator>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <memory>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <string>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <tuple>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <utility>
-#include <rex/graphics/d3d12/create_stats.h>
 
 #include <rex/assert.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/cvar.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/d3d12/command_processor.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/d3d12/deferred_command_list.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/d3d12/render_target_cache.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/d3d12/texture_cache.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/flags.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/format/dxbc.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/pipeline/shader/dxbc_translator.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/util/draw.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/xenos.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/logging.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/math.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/string.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/ui/d3d12/d3d12_provider.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/ui/d3d12/d3d12_util.h>
-#include <rex/graphics/d3d12/create_stats.h>
 
 REXCVAR_DEFINE_BOOL(native_stencil_value_output_d3d12_intel, false, "GPU/D3D12",
                     "Native stencil value output for Intel D3D12");

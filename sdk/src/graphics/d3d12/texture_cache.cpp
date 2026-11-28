@@ -12,46 +12,26 @@
 #include <algorithm>
 #include <rex/graphics/d3d12/create_stats.h>
 #include <array>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <cfloat>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <cstddef>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <cstring>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <memory>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <utility>
-#include <rex/graphics/d3d12/create_stats.h>
 
 #include <rex/assert.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/dbg.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/d3d12/command_processor.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/d3d12/shared_memory.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/d3d12/texture_cache.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/flags.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/pipeline/texture/info.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/pipeline/texture/util.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/xenos.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/logging.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/perf/counter.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/math.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/ui/d3d12/d3d12_upload_buffer_pool.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/ui/d3d12/d3d12_util.h>
-#include <rex/graphics/d3d12/create_stats.h>
 
 namespace rex::graphics::d3d12 {
 

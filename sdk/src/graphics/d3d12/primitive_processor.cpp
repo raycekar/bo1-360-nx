@@ -12,26 +12,16 @@
 #include <algorithm>
 #include <rex/graphics/d3d12/create_stats.h>
 #include <cstdint>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <memory>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <utility>
-#include <rex/graphics/d3d12/create_stats.h>
 
 #include <rex/assert.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/d3d12/command_processor.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/d3d12/deferred_command_list.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/d3d12/primitive_processor.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/logging.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/ui/d3d12/d3d12_provider.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/ui/d3d12/d3d12_util.h>
-#include <rex/graphics/d3d12/create_stats.h>
 
 namespace rex::graphics::d3d12 {
 

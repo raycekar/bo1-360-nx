@@ -12,11 +12,8 @@
 #include <rex/logging.h>
 #include <rex/graphics/d3d12/create_stats.h>
 #include <rex/math.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/ui/d3d12/d3d12_upload_buffer_pool.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/ui/d3d12/d3d12_util.h>
-#include <rex/graphics/d3d12/create_stats.h>
 
 namespace rex::ui::d3d12 {
 

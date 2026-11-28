@@ -9,27 +9,19 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <chrono>
 #include <cstring>
 #include <rex/graphics/d3d12/create_stats.h>
 #include <utility>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <vector>
-#include <rex/graphics/d3d12/create_stats.h>
 
 #include <rex/assert.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/cvar.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/d3d12/command_processor.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/graphics/d3d12/shared_memory.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/logging.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/math.h>
-#include <rex/graphics/d3d12/create_stats.h>
 #include <rex/ui/d3d12/d3d12_util.h>
-#include <rex/graphics/d3d12/create_stats.h>
 
 REXCVAR_DEFINE_BOOL(d3d12_tiled_shared_memory, true, "GPU/D3D12",
                     "Use tiled shared memory on D3D12")
@@ -338,6 +330,9 @@ bool D3D12SharedMemory::UploadRanges(
         return false;
       }
       MakeRangeValid(upload_range_start << page_size_log2(), uint32_t(upload_buffer_size), false);
+      // Copied now, not at replay: the game reuses dynamic vertex memory as soon as the command processor has passed
+      // the draw (its fences are written back at record time), so a later copy picks up the next frame's data
+      // (tried 2026-11-28: spiky, stretched geometry in split screen).
       std::memcpy(upload_buffer_mapping,
                   memory().TranslatePhysical(upload_range_start << page_size_log2()),
                   upload_buffer_size);
@@ -347,6 +342,22 @@ bool D3D12SharedMemory::UploadRanges(
       uint32_t upload_buffer_pages = uint32_t(upload_buffer_size >> page_size_log2());
       upload_range_start += upload_buffer_pages;
       upload_range_length -= upload_buffer_pages;
+    }
+  }
+  {
+    // [upload]: guest memory re-uploaded to the GPU per 10 s (CPU-written vertex/texture data).
+    static uint64_t bytes = 0, ranges = 0, calls = 0;
+    static auto window = std::chrono::steady_clock::now();
+    ++calls;
+    for (auto& r : upload_page_ranges) {
+      ++ranges;
+      bytes += uint64_t(r.second) << page_size_log2();
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now - window >= std::chrono::seconds(10)) {
+      REXGPU_INFO("[upload] 10 s: {} calls, {} ranges, {:.1f} MB", calls, ranges, bytes / 1048576.0);
+      bytes = ranges = calls = 0;
+      window = now;
     }
   }
   return true;
