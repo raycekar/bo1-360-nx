@@ -63,6 +63,8 @@ job workers only look busy: blocked jobs are re-queued ~2.7 million times a seco
 NVIDIA driver ~23 %, WriteRegister ~10 %, UpdateBindings ~5 %, NtProtectVirtualMemory ~4 % (~3,600 write-watch faults
 a second), per-draw heap allocations ~3 %, shader lookups ~3 %, texture lookups ~4 %. 60 fps needs ~1/3 less t3 time.
 
+Replaying the recorded commands into the D3D12 command list and submitting (`[replay]` log) takes ~14-15 % of t3 at 4 views (~130 submissions/s). Plan: do that on a second thread (it owns command_list_; EndSubmission hands it the recorded list and allocator; it executes and signals submission_fence_ in order). Ordering to keep: CheckSubmissionFence queue-operation signals, UpdateTileMappings (shared memory, scaled resolve) and the presenter's own submissions must come after the worker's pending ones (a direct_queue->Wait on the submission fence, or a flush before them). The write-watch protect calls are already merged per range; the remaining cost is the fault/re-protect cycle itself.
+
 ## Other fixes
 
 - 4-player "Out of memory": BO1's PMem pool (`bo1zm_memory.cpp`).
