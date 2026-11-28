@@ -1,11 +1,13 @@
 # Two copies of Zombies on this PC over System Link with several local players each (8-player experiment):
-# A (127.0.0.1, pipe bo1a) hosts with -PadsA local players, B (127.0.0.2, pipe bo1b, user2) joins with -PadsB.
+# A (127.0.0.3, pipe bo1a) hosts with -PadsA local players, B (127.0.0.2, pipe bo1b, user2) joins with -PadsB.
 # Both get --bo1zm_max_clients=<MaxClients>. Screens: D:\Temp2\dev\out\big_*.png.
+# Not 127.0.0.1: the SDK maps the loopback address to "this console" (XNetInAddrToXnAddr), so a joiner sent its
+# lobby keep-alives to itself and the host dropped it after party_clientTimeout (12 s).
 param([int]$PadsA = 4, [int]$PadsB = 1, [int]$MaxClients = 8, [string[]]$Extra = @(), [string[]]$HostCmd = @())
 $c = 'D:\Temp2\dev\tools\bo1ctl.py'
-$net = @('--net_system_link_peers=127.0.0.1,127.0.0.2') + $Extra
+$net = @('--net_system_link_peers=127.0.0.2,127.0.0.3') + $Extra
 if ($MaxClients -ne 4) { $net += "--bo1zm_max_clients=$MaxClients" }
-D:\Temp2\dev\run.ps1 zm -Pads $PadsA -Pipe bo1a -Extra (@('--net_lan_address=127.0.0.1') + $net)
+D:\Temp2\dev\run.ps1 zm -Pads $PadsA -Pipe bo1a -Extra (@('--net_lan_address=127.0.0.3') + $net)
 D:\Temp2\dev\run.ps1 zm -Pads $PadsB -Pipe bo1b -Keep -Extra (@('--net_lan_address=127.0.0.2', '--user_data_root=D:/Temp2/user2') + $net)
 function Step($pipe, $line) { py -I $c --pipe $pipe $line.Split(' ') | Out-Null }
 function Shot($name) {

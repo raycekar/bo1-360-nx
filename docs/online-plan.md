@@ -83,3 +83,14 @@ On the 360 the menus relaunch the other executable: ZM calls `XamLoaderLaunchTit
 (`0x82242DDC`, `0x82574110`). The SDK only stored the path and ended the title, so the game stopped with an open
 window. Fix: SDK cvar `launch_title_map` (`default_mp.xex=bo1mp.exe;default.xex=bo1zm.exe`, set by both apps) starts the
 other PC exe from the same folder and ends this process. Launch data (party state) is not carried over.
+
+## Two copies on one PC: never 127.0.0.1 (2026-11-28)
+
+The SDK's XNetInAddrToXnAddr maps 127.0.0.1 (INADDR_LOOPBACK) to this console's own XNADDR. A host at 127.0.0.1 therefore looks like the joiner itself: the joiner sends its lobby keep-alives to its own address and the host removes it after `party_clientTimeout` (12 s; host check sub_823F3890, member last-heard at member + 96). Use 127.0.0.2 / 127.0.0.3 (tools/win/tests/zm_link_big.ps1). Two real PCs are not affected.
+
+## More than 4 players (findings)
+
+- `com_maxclients` and `party_maxplayers` are registered 1..4; `bo1zm_max_clients` raises both (lobby shows 4/8).
+- The lobby (party) struct holds a fixed array of 4 members (232 bytes each at +4736); a 5th joiner gets slot 4, past the array, and is removed at once (add member sub_823F1B80 -> remove sub_823F0AE8; joiner: XBOXLIVE_CANTJOINSESSION). Growing it means moving the array and patching ~135 references to +4736 in 94 functions, ~119 index multiplies, the loops bounded by 4, and the lobby state packets (laid out for 4).
+- Not measured yet: the game server's client slots (registered 1..4) and entity numbering.
+
