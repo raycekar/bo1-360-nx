@@ -155,8 +155,13 @@ struct RegisterMemPipe {
       uint32_t addr = 0, len = 64;
       if (!g_base || std::sscanf(args.c_str(), "%x %u", &addr, &len) < 1) return "error usage: peek <hex> <n>";
       len = std::min<uint32_t>(len, 1024);
+      if (addr < 0x10000 || addr > 0xFFFFFFFFu - len) return "error not mapped";
       MEMORY_BASIC_INFORMATION mbi;
       if (!VirtualQuery(g_base + addr, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT) return "error not mapped";
+      // The whole range, not only its start (a read past the end of a region took the game down).
+      if (uintptr_t(g_base + addr) + len > uintptr_t(mbi.BaseAddress) + mbi.RegionSize &&
+          (!VirtualQuery(g_base + addr + len - 1, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT))
+        return "error not mapped";
       std::string out;
       for (uint32_t i = 0; i < len; ++i) {
         if (i % 32 == 0) out += fmt::format("|{:08X}:", addr + i);

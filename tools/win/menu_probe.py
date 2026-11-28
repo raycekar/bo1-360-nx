@@ -226,6 +226,14 @@ def main(argv):
         cmd_items(m, argv[1])
     elif argv[0] == "item":
         cmd_item(m, int(argv[1], 16))
+    elif argv[0] == "menu":  # a menu's own event handlers (onOpen, onClose, onESC, ...) and key handlers
+        a = int(argv[1], 16)
+        dump_handlers(m, m.u32(a + 292), "menu")
+        k = m.u32(a + 296)
+        while k:
+            print(f"  onKey {m.u32(k)}:")
+            dump_handlers_script(m, m.u32(k + 4))
+            k = m.u32(k + 8)
 
 
 if __name__ == "__main__":

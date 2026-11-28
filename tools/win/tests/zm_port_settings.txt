@@ -1,6 +1,7 @@
-# From "Press START" to Options > PC PORT SETTINGS; set GRAPHICS one step up (XBOX 360 -> HIGH) and GOD MODE on.
+# From "Press START" (fresh start: cursors at the top) to Options > PC PORT SETTINGS; set GRAPHICS one step up
+# (XBOX 360 -> HIGH). The cheats are on the in-match page: pause > Options > PC PORT SETTINGS.
 press 0 START
-wait 4000
+wait 5000
 press 0 DOWN
 wait 400
 press 0 DOWN
@@ -20,14 +21,6 @@ press 0 A
 wait 3000
 shot dev\out\ps_page.png
 # A edits a row (arrows), RIGHT changes the value, A confirms.
-press 0 A
-wait 600
-press 0 RIGHT
-wait 600
-press 0 A
-wait 1000
-press 0 DOWN
-wait 600
 press 0 A
 wait 600
 press 0 RIGHT

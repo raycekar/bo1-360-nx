@@ -14,8 +14,8 @@ Focus: Zombies with **four-player local split screen**, and Multiplayer. Campaig
 - **Multiplayer** (`mp/`, `default_mp.xex`): plays; solo 58-60 fps, 4-player split screen ~25 fps.
 - **System Link** works (tested with two copies on one PC); internet play with a join code is in, not yet tested.
 - **Port extras**: graphics presets (lowest to ultra), god mode, "BUILDING SHADERS" text. Zombies: Options >
-  PC PORT SETTINGS in the game's own menus (graphics preset, god mode, infinite ammo, field of view, move speed,
-  jump height, unlimited sprint, third person; god mode also in the pause menu's Options).
+  PC PORT SETTINGS in the game's own menus: graphics preset (main menu and in a match, kept), and in a match (pause >
+  Options) god mode, infinite ammo, field of view, move speed, jump height, unlimited sprint, third person (per game).
 
 Details, settings and findings: [docs/pc-port-notes.md](docs/pc-port-notes.md). Research:
 [docs/4p-zombies-research.md](docs/4p-zombies-research.md).

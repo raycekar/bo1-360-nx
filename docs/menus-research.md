@@ -4,26 +4,38 @@ Goal (user's choice): the port's settings inside BO1's own menus, as bo2-360-nx 
 
 ## What is in place (zm, `zm/src/bo1zm_menus.cpp`)
 
-- **Options > PC PORT SETTINGS** (front end): the Options row that was STEREOSCOPIC 3D SETTINGS opens the page that was
-  `options_3d`, rewritten as the port's page with 8 rows (the 2 original rows plus 6 clones, see "More rows"):
-  - GRAPHICS: LOWEST / LOW / XBOX 360 / HIGH / ULTRA (dvar `bo1zm_graphics` -> `bo1zm_graphics_preset`)
-  - GOD MODE: OFF / ON (dvar `bo1zm_god`, live: see below)
-  - INFINITE AMMO: OFF / ON (dvar `bo1zm_ammo`: the patched `player_monitor_travel_dist` refills the clip every 0.1 s;
-    the engine's `player_sustainAmmo` does not stop the clip from emptying in Zombies)
+- **Main menu > Options > PC PORT SETTINGS**: the Options row that was STEREOSCOPIC 3D SETTINGS opens the page that
+  was `options_3d`, rewritten with one row: GRAPHICS (LOWEST / LOW / XBOX 360 / HIGH / ULTRA, dvar `bo1zm_graphics` ->
+  `bo1zm_graphics_preset`). Kept in `bo1zm_menu.txt` beside the exe for the next start.
+- **In a match: pause menu > Options > PC PORT SETTINGS** opens the in-match page with 8 rows: GRAPHICS (the same,
+  kept) and the cheats, which are per game, for all players, not saved, and off at the start of every match (god mode
+  starts at the `bo1zm_god` setting, false by default; a level restart on the same map keeps them):
+  - GOD MODE (`bo1zm_god`: `maps/_zombiemode::player_damage_override` starts with
+    `if(GetDvarInt(#"bo1zm_god"))return 0;`)
+  - INFINITE AMMO (`bo1zm_ammo`: the patched `player_monitor_travel_dist` refills the clip every 0.1 s; the engine's
+    `player_sustainAmmo` does not stop the clip from emptying in Zombies)
   - FIELD OF VIEW 65 / 75 / 80 / 90 / 100 (`cg_fov`), MOVE SPEED normal 190 / 250 / 320 (`g_speed`), JUMP HEIGHT
-    normal 39 / 80 / 200 (`jump_height`), UNLIMITED SPRINT (`player_sprintUnlimited`), THIRD PERSON (`cg_thirdPerson`):
-    applied only in a match (`mapname` not `frontend`): the front end is a level whose main menu is drawn on a TV in
-    the 3D scene, and third person hid it. Values other than the default are kept set (maps reset some of them).
-- **Pause menu > Options** (in a match, single and split screen): the hidden 3D-crosshair row of `ingameoptions` /
-  `ingameoptions_splitscreen` becomes GOD MODE.
-- Choices apply at once and are saved in `bo1zm_menu.txt` beside the exe (read at the next start; they override the
-  toml values of `bo1zm_graphics_preset` / `bo1zm_god`).
-- God mode is live: `maps/_zombiemode::player_damage_override` gets `if(GetDvarInt(#"bo1zm_god"))return 0;` as its
-  first statement (the room comes from tightening the spacing of the function's first lines, same length and line
-  count; `bo1zm_script_patch.cpp`).
-- Test pipe: `cmd openmenu options_3d` opens the page directly (from the main menu, once it has focus).
-  `tools/win/menu_probe.py` lists the pool (`scan '*'`), a menu's items (`items <name|address>`) and one item in depth
-  (`item <address>`: expressions, event scripts, choice list).
+    normal 39 / 80 / 200 (`jump_height`), UNLIMITED SPRINT (`player_sprintUnlimited`), THIRD PERSON (`cg_thirdPerson`).
+    Applied only in a match (`mapname` not `frontend`: the front end is a level whose main menu is drawn on a TV in
+    the 3D scene, and third person hid it); values other than the default are kept set (maps reset some of them).
+- Where the in-match entry and page come from:
+  - The in-match Options (`ingameoptions`, one menu for single player and split screen, two layouts) has a hidden 3D
+    crosshair row at the end of the single-player layout: it becomes PC PORT SETTINGS (blank choice on `bo1zm_one`,
+    actionOnEnterPressOnly = 1 so A runs its action `open ingame_difficulty`). Split screen hides that row (and SELECT
+    SAVE DEVICE), so in a split-screen match (`splitscreen_playerCount` > 1) the BRIGHTNESS button row that ends the
+    split layout is cloned one row lower as PC PORT SETTINGS.
+  - The page is `ingame_difficulty` (Campaign's lower-difficulty popup, loaded in every match, unused in Zombies):
+    its box is enlarged, its text and buttons taken out, its B script changed from "close self ; open pausedmenu" to
+    "close self" (back to Options), and 8 rows cloned from the Options' PLAYER NAME INDICATOR row (shown in both
+    layouts, unlike the 3D row) are put in.
+  - In a match the UI uses the menus straight from the zone (no live heap copy); `rectClient` is relative to the
+    menu's rect (the UI sets rect = menu rect + rectClient when the menu opens), and the Options rows are aligned to
+    the left edge of the 640x480 virtual screen (horzAlign 1) while the popup is centred (2).
+- Script patches that need room: `Compact()` in `bo1zm_script_patch.cpp` (below).
+- Test pipe: `cmd openmenu options_3d` opens the main-menu page (from the main menu, once it has focus).
+  `tools/win/menu_probe.py` lists the pool (`scan '*'`), a menu's items (`items <name|address>`), one item in depth
+  (`item <address>`) and a menu's own scripts (`menu <address>`).
+- Not done: the focused row of the in-match page has no white bar (the arrows show it); Multiplayer (`bo1mp`).
 
 ## How BO1 (360, TU11) keeps its menus
 
@@ -64,7 +76,7 @@ Item types: 1 text, 2 image, 3 button, 10 multi (choice row). A row in these men
   script conditions; on the port's pages those constants read `bo1zm_one` (a dvar set to 1).
 - The 3D row's action opened the `options_3d_on/off` confirmation popups: removed.
 
-## More rows (`ExpandPage`)
+## Cloning rows (`CloneRow`)
 
 In the live copy the UI keeps each row's 6 items and everything they point to (textDef, expressions and their RPN
 arrays, event handlers, scripts and their action text, focusItemDef + multiDef, UIAnimInfo and its animation states)
@@ -93,5 +105,4 @@ when the code is tight).
 
 ## Next
 
-- More rows in the pause menu (only GOD MODE is there now: the in-match options have a single hidden 3D row).
 - Multiplayer (`bo1mp`): same approach on its options menus.

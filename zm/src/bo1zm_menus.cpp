@@ -139,7 +139,8 @@ struct Row {
 const std::map<std::string, std::string> kTextReplace = {
     {"@MENU_STEREO_3D_SETTINGS_CAPS", "PC PORT SETTINGS"},
     {"@PLATFORM_3D_WARNING_TITLE_CAPS", "BLACK OPS RECOMP"},
-    {"@PLATFORM_3D_WARNING_TEXT", "Settings added by the PC port. They apply right away and are kept for the next start."},
+    {"@PLATFORM_3D_WARNING_TEXT",
+     "Graphics settings added by the PC port, kept for the next start. Cheats: pause menu > Options during a game."},
     {"@MENU_STEREO_3D_CAPS", "GRAPHICS"},
     {"@MENU_DRAW_CROSSHAIR", "GOD MODE"},
 };
@@ -153,7 +154,7 @@ const std::vector<Row> kRows = {
 // Hint lines, by a word in the localized key they replace.
 std::string HintFor(std::string_view key) {
   if (key.find("STEREO_3D_SETTINGS") != std::string_view::npos)
-    return "Graphics presets and cheats added by the PC port.";
+    return "Graphics presets added by the PC port (cheats: pause menu > Options during a game).";
   if (key.find("STEREO") != std::string_view::npos)
     return "Lowest / Low: fewer shadows and lights, faster. Xbox 360: as the console. High / Ultra: more detail.";
   if (key.find("CROSSHAIR") != std::string_view::npos) return "Players take no damage.";
@@ -291,33 +292,42 @@ void PatchMenuAt(uint32_t menu, std::string_view name, const std::vector<Row>& r
   if (first) REXLOG_INFO("bo1zm: menu {} at {:08X} rewritten for the port ({} items)", name, menu, count);
 }
 
-// --- more rows on the page --------------------------------------------------------------------------------------
+// --- rows: cloning and layout ------------------------------------------------------------------------------------
 //
-// The page has two rows (GRAPHICS, GOD MODE). In the live copy of a menu the UI keeps each row's items and everything
-// they point to (text, expressions, event scripts, choice list, animation states) in one contiguous block, so a row
-// is cloned by copying GOD MODE's block and moving every pointer that points inside it. Each clone then gets its own
-// item names (the highlight animations find items by name), highlight number (ui_highlight, tested by the rows'
-// visible expressions), label, choices and hint, and all rows are moved to an 8-row layout (rects and the rects of
-// the animation states). The new item array keeps navigation order: rows top to bottom, then the page's other items.
+// A menu row is 6 items (two backgrounds, the "select" prompt, the label and its highlighted copy, the choice item).
+// The UI keeps a row's items and everything they point to (text, expressions, event scripts, choice list, animation
+// states) in one contiguous block, so a row is cloned by copying the block and moving every pointer that points
+// inside it. Each clone then gets its own item names (the highlight animations find items by name), highlight number
+// (ui_highlight, tested by the rows' visible expressions), label, choices, hint and position (rects and the rects of
+// the animation states).
+//
+// Main menu > Options > PC PORT SETTINGS: GRAPHICS only (the page's GOD MODE row is taken out).
+// Pause menu > Options: PC PORT SETTINGS (single player: the hidden 3D row; split screen: a copy of BRIGHTNESS
+// below it) opens `ingame_difficulty` (Campaign's lower-difficulty popup, loaded in every match and unused in
+// Zombies), enlarged and refilled with 8 rows cloned from the Options' PLAYER NAME INDICATOR row: GRAPHICS and the
+// cheats.
 
-struct ExtraRow {
+struct PageRow {
   const char* label;
   const char* dvar;
   std::vector<std::pair<const char*, const char*>> choices;
   const char* hint;
 };
 
-const std::vector<ExtraRow> kExtraRows = {
-    {"INFINITE AMMO", "bo1zm_ammo", {{"OFF", "0"}, {"ON", "1"}}, "Weapons never run out of ammo."},
-    {"FIELD OF VIEW", "bo1zm_fov", {{"65", "65"}, {"75", "75"}, {"80", "80"}, {"90", "90"}, {"100", "100"}},
-     "65 is the Xbox 360's field of view."},
-    {"MOVE SPEED", "bo1zm_speed", {{"NORMAL", "190"}, {"FAST", "250"}, {"FASTER", "320"}}, "How fast players move."},
-    {"JUMP HEIGHT", "bo1zm_jump", {{"NORMAL", "39"}, {"HIGH", "80"}, {"MOON", "200"}}, "How high players jump."},
-    {"UNLIMITED SPRINT", "bo1zm_sprint", {{"OFF", "0"}, {"ON", "1"}}, "Sprint without running out of breath."},
-    {"THIRD PERSON", "bo1zm_thirdperson", {{"OFF", "0"}, {"ON", "1"}}, "Camera behind the player."},
+const std::vector<PageRow> kIngameRows = {
+    {"GRAPHICS", "bo1zm_graphics",
+     {{"LOWEST", "lowest"}, {"LOW", "low"}, {"XBOX 360", "360"}, {"HIGH", "high"}, {"ULTRA", "ultra"}}, ""},
+    {"GOD MODE", "bo1zm_god", {{"OFF", "0"}, {"ON", "1"}}, ""},
+    {"INFINITE AMMO", "bo1zm_ammo", {{"OFF", "0"}, {"ON", "1"}}, ""},
+    {"FIELD OF VIEW", "bo1zm_fov", {{"65", "65"}, {"75", "75"}, {"80", "80"}, {"90", "90"}, {"100", "100"}}, ""},
+    {"MOVE SPEED", "bo1zm_speed", {{"NORMAL", "190"}, {"FAST", "250"}, {"FASTER", "320"}}, ""},
+    {"JUMP HEIGHT", "bo1zm_jump", {{"NORMAL", "39"}, {"HIGH", "80"}, {"MOON", "200"}}, ""},
+    {"UNLIMITED SPRINT", "bo1zm_sprint", {{"OFF", "0"}, {"ON", "1"}}, ""},
+    {"THIRD PERSON", "bo1zm_thirdperson", {{"OFF", "0"}, {"ON", "1"}}, ""},
 };
 
-constexpr float kRowSpacing = 19.0f;  // the two original rows sit 19 units apart (y 118.5 and 137.5)
+constexpr float kRowSpacing = 19.0f;  // rows sit 19 units apart
+constexpr const char* kIngamePage = "ingame_difficulty";
 
 float F32(uint32_t a) {
   const uint32_t bits = U32(a);
@@ -331,20 +341,28 @@ void WF32(uint32_t a, float f) {
   W32(a, bits);
 }
 
-// Moves an item and its animation states down by dy (rect +4, rectClient +28; UIAnimInfo: states** +4 (count +0),
-// current +8, next +116; animParamsDef_t 108 bytes, rectClient at +4).
-void ShiftItem(uint32_t item, float dy) {
-  WF32(item + 8, F32(item + 8) + dy);
-  WF32(item + 32, F32(item + 32) + dy);
+// Moves an item and its animation states (rect +4, rectClient +28; UIAnimInfo: count +0, states** +4, current +8,
+// next +116; animParamsDef_t 108 bytes, rectClient at +4).
+// rect is on screen; rectClient and the animation states' rects are relative to the menu's rect (the UI sets
+// rect = menu rect + rectClient when the menu opens), so an item moved to another menu also gets (cdx, cdy) =
+// old menu origin - new menu origin on those.
+void ShiftItem(uint32_t item, float dx, float dy, float cdx = 0, float cdy = 0) {
+  auto shift_by = [&](uint32_t rect, float x, float y) {
+    WF32(rect, F32(rect) + x);
+    WF32(rect + 4, F32(rect + 4) + y);
+  };
+  auto shift = [&](uint32_t rect) { shift_by(rect, dx + cdx, dy + cdy); };
+  shift_by(item + 4, dx, dy);
+  shift(item + 28);
   const uint32_t ai = U32(item + 272);
   if (!ai || !Readable(ai, 232)) return;
   const uint32_t n = U32(ai), states = U32(ai + 4);
   for (uint32_t s = 0; s < n && s < 16 && Readable(states + 4 * s, 4); ++s) {
     const uint32_t st = U32(states + 4 * s);
-    if (st && Readable(st, 108)) WF32(st + 8, F32(st + 8) + dy);
+    if (st && Readable(st, 108)) shift(st + 4);
   }
   for (uint32_t cur : {ai + 8, ai + 116})
-    if (U32(cur)) WF32(cur + 8, F32(cur + 8) + dy);
+    if (U32(cur)) shift(cur + 4);
 }
 
 // Integer constants equal to `from` in an expression become `to` (the row's highlight number).
@@ -370,107 +388,342 @@ std::string SetHint(std::string s, std::string_view hint) {
   return s;
 }
 
-// The block [first item, next row's first item) of the row whose choice item is bound to `dvar`: start index of the
-// row's 6 items, block start and end. False if the layout is not the expected one.
-bool FindRowBlock(uint32_t items, uint32_t count, std::string_view dvar, uint32_t* index, uint32_t* start,
-                  uint32_t* end) {
+// Calls fn(script) for every event script of an item.
+template <typename Fn>
+void ForEachScript(uint32_t item, Fn fn) {
+  for (uint32_t h = U32(item + 268), hn = 0; h && hn < 32 && Readable(h, 12); h = U32(h + 8), ++hn)
+    for (uint32_t s = U32(h + 4), sn = 0; s && sn < 64 && Readable(s, 44); s = U32(s + 40), ++sn) fn(h, s);
+}
+
+// The row's highlight number, from its choice item's onFocus ("setLocalVarInt ui_highlight N").
+uint32_t HighlightNumber(uint32_t multi) {
+  uint32_t number = 0;
+  ForEachScript(multi, [&](uint32_t, uint32_t s) {
+    const std::string_view a = Str(U32(s + 28));
+    const size_t at = a.find("ui_highlight ");
+    if (at != std::string_view::npos && !number) number = uint32_t(std::atoi(std::string(a.substr(at + 13, 4)).c_str()));
+  });
+  return number;
+}
+
+struct RowBlock {
+  uint32_t index = 0;  // first item of the row in the menu's item array
+  uint32_t start = 0, end = 0;
+};
+
+// The row whose choice item is bound to `dvar`: its 6 items and their block [first item, next item).
+bool FindRowBlock(uint32_t items, uint32_t count, std::string_view dvar, RowBlock* out) {
   for (uint32_t i = 5; i + 1 < count; ++i) {
     const uint32_t it = U32(items + 4 * i);
     if (U32(it + 176) != kItemMulti || Str(U32(it + 188)) != dvar) continue;
-    *index = i - 5;
-    *start = U32(items + 4 * (i - 5));
-    *end = U32(items + 4 * (i + 1));
-    uint32_t prev = *start;
+    out->index = i - 5;
+    out->start = U32(items + 4 * (i - 5));
+    out->end = U32(items + 4 * (i + 1));
+    uint32_t prev = out->start;
     for (uint32_t k = i - 4; k <= i; ++k) {  // the row's items lie in order inside the block
       const uint32_t a = U32(items + 4 * k);
-      if (a <= prev || a >= *end) return false;
+      if (a <= prev || a >= out->end) return false;
       prev = a;
     }
-    return *end > *start && *end - *start < 0x10000;
+    return out->end > out->start && out->end - out->start < 0x10000;
   }
   return false;
 }
 
-void ExpandPage(uint32_t menu) {
-  const uint32_t items = U32(menu + 416), count = U32(menu + 188);
-  if (count != 27 || !Readable(items, 4 * count)) return;   // already expanded, or not the page we know
-  if (U32(U32(items) + 208) != menu) return;                // only the live copy (its items' parent)
-  uint32_t row1, s1, e1, row2, s2, e2;
-  if (!FindRowBlock(items, count, "bo1zm_graphics", &row1, &s1, &e1) ||
-      !FindRowBlock(items, count, "bo1zm_god", &row2, &s2, &e2) || row2 != row1 + 6) {
-    return;  // the first pass (labels, dvars) has not run on this copy yet
+// Clones the row block `src` (in menu `src_menu`) into `menu`: returns its 6 items in order (empty on failure).
+std::vector<uint32_t> CloneRow(uint32_t src_menu_addr, uint32_t src_items, const RowBlock& src,
+                               std::string_view src_menu, uint32_t menu,
+                               std::string_view menu_name, uint32_t number, const std::string& name,
+                               const PageRow& row, float x, float y, bool client_coords = false) {
+  const uint32_t size = src.end - src.start;
+  const uint32_t src_multi = U32(src_items + 4 * (src.index + 5));
+  const std::string old_name(Str(U32(src_multi)));
+  const uint32_t old_number = HighlightNumber(src_multi);
+  if (old_name.empty() || !old_number) return {};
+  // x, y are centred coordinates (horzAlign/vertAlign 2); a row aligned to the left edge (1) of the 640x480 virtual
+  // screen counts x from there.
+  // client_coords: x, y are the rectClient position in the target menu (same layout as the source menu).
+  if (!client_coords && U32(src_multi + 20) == 1) x += 320.0f;
+  if (!client_coords && U32(src_multi + 24) == 1) y += 240.0f;
+  const float dx = client_coords ? x - F32(src_multi + 28) : x - F32(src_multi + 4);
+  const float dy = client_coords ? y - F32(src_multi + 32) : y - F32(src_multi + 8);
+  const uint32_t copy = REX_KERNEL_MEMORY()->SystemHeapAlloc(size);
+  if (!copy) return {};
+  std::memcpy(g_base + copy, g_base + src.start, size);
+  const uint32_t delta = copy - src.start;
+  for (uint32_t w = 0; w + 4 <= size; w += 4) {
+    const uint32_t v = U32(copy + w);
+    if (v >= src.start && v < src.end) W32(copy + w, v + delta);
   }
-  const uint32_t size = e2 - s2;
-  const std::string old_name(Str(U32(U32(items + 4 * (row2 + 5)))));  // the GOD MODE row's name (on its choice item)
-  if (old_name.empty()) return;
-  const uint32_t old_number = 15;            // its highlight number (onFocus: setLocalVarInt ui_highlight 15)
-  const uint32_t total_rows = 2 + uint32_t(kExtraRows.size());
-  const float bottom_y = F32(U32(items + 4 * (row2 + 5)) + 8);  // the GOD MODE row's y: the layout's last row
-  auto row_dy = [&](uint32_t r, float from_y) { return bottom_y - float(total_rows - 1 - r) * kRowSpacing - from_y; };
+  const uint32_t name_ptr = Intern(name);
+  std::vector<uint32_t> out;
+  for (uint32_t k = 0; k < 6; ++k) {
+    const uint32_t it = U32(src_items + 4 * (src.index + k)) + delta;
+    out.push_back(it);
+    if (Str(U32(it)) == old_name) W32(it, name_ptr);
+    W32(it + 208, menu);  // parent
+    // rectClient (and the animation states) end up at the target relative to the new menu's origin.
+    const float cdx = client_coords ? 0.0f : (x - F32(menu + 4) - F32(src_multi + 28)) - dx;
+    const float cdy = client_coords ? 0.0f : (y - F32(menu + 8) - F32(src_multi + 32)) - dy;
+    ShiftItem(it, dx, dy, cdx, cdy);
+    RenumberExpr(it + 216, old_number, number);  // visibleExp
+    RenumberExpr(it + 248, old_number, number);  // forecolorAExp
+    const uint32_t td = U32(it + 204);
+    if (td && Readable(td, 140) && U32(it + 176) != kItemMulti) {  // label text
+      const uint32_t exp = U32(td + 132);
+      if (exp && Readable(exp, 16) && U32(exp + 8) && U32(U32(exp + 12)) == 0 && U32(U32(exp + 12) + 4) == 2)
+        W32(U32(exp + 12) + 8, Intern(row.label));
+    }
+    ForEachScript(it, [&](uint32_t, uint32_t s) {
+      RenumberExpr(s + 4, old_number, number);
+      const std::string_view action = Str(U32(s + 28));
+      if (action.empty()) return;
+      std::string a = ReplaceAll(std::string(action), "ui_highlight " + std::to_string(old_number),
+                                 "ui_highlight " + std::to_string(number));
+      a = ReplaceAll(a, "\"" + old_name + "\"", "\"" + name + "\"");
+      a = ReplaceAll(a, "ui_animate " + std::string(src_menu) + " ", "ui_animate " + std::string(menu_name) + " ");
+      if (*row.hint) a = SetHint(a, row.hint);
+      if (a != action) W32(s + 28, Intern(a));
+    });
+    if (U32(it + 176) == kItemMulti && row.dvar) PatchRow(it, Row{"", row.dvar, row.choices});
+  }
+  return out;
+}
 
-  const float y1 = F32(U32(items + 4 * (row1 + 5)) + 8), y2 = bottom_y;
-  std::vector<uint32_t> clones;  // cloned items, in order (made before the original rows move)
+constexpr const char* kIngamePageName = "ingame_difficulty";
 
-  for (size_t r = 0; r < kExtraRows.size(); ++r) {
-    const ExtraRow& row = kExtraRows[r];
+// A choice row made into the PC PORT SETTINGS entry: one blank choice on a dvar that is always 1, and A runs the
+// row's action (open the in-match page) instead of editing the value.
+void MakeOpenerRow(uint32_t multi) {
+  PatchRow(multi, Row{"", "bo1zm_one", {{"", "1"}}});
+  const uint32_t focus = U32(U32(multi + 204) + 136);
+  W32(U32(focus + 4) + 388, 1);  // actionOnEnterPressOnly
+  bool set = false;
+  ForEachScript(multi, [&](uint32_t handler, uint32_t s) {
+    if (set || Str(U32(handler)) != "action") return;
+    W32(s + 28, Intern(std::string("play \"uin_navigation_click\" ; open ") + kIngamePageName + " ;"));
+    set = true;
+  });
+}
+
+// Split screen uses the same Options menu (`ingameoptions`) in another layout: the list ends with BRIGHTNESS, the
+// SELECT SAVE DEVICE and 3D rows below it are hidden (so the PC PORT SETTINGS entry made from the 3D row is too).
+// In a split-screen match the BRIGHTNESS row that ends that layout (bg, bg, select prompt, button, label) is cloned
+// one row lower as PC PORT SETTINGS, opening the in-match page. Not in single player: there SELECT SAVE DEVICE sits
+// in that place. The menu is reloaded with each match, so the choice is made per match.
+void AddSplitscreenOpener() {
+  double players = 0;
+  if (!bo1zm::DvarNumber("splitscreen_playerCount", &players) || players < 2) return;
+  for (const uint32_t menu : FindMenus("ingameoptions")) {
+    const uint32_t items = U32(menu + 416), count = U32(menu + 188);
+    if (!Readable(items, 4 * count) || U32(U32(items) + 208) != menu) continue;  // the copy the UI uses
+    // Added already?
+    bool added = false;
+    for (uint32_t i = 0; i < count && !added; ++i) added = Str(U32(U32(items + 4 * i))) == "bo1zm_split_opener";
+    if (added) continue;
+    // The lowest BRIGHTNESS button and its row block (button = 4th of 5 items).
+    uint32_t button = 0;
+    float y = -1e9f;
+    for (uint32_t i = 3; i + 2 < count; ++i) {
+      const uint32_t it = U32(items + 4 * i);
+      if (U32(it + 176) != 3) continue;
+      const uint32_t td = U32(it + 204);
+      if (!td || !Readable(td, 140)) continue;
+      const uint32_t exp = U32(td + 132);
+      if (!exp || !Readable(exp, 16) || !U32(exp + 8) || U32(U32(exp + 12) + 4) != 2) continue;
+      if (Str(U32(U32(exp + 12) + 8)) == "@MENU_BRIGHTNESS_CAPS" && F32(it + 32) > y) {
+        y = F32(it + 32);
+        button = i;
+      }
+    }
+    if (!button) continue;
+    const uint32_t start = U32(items + 4 * (button - 3)), end = U32(items + 4 * (button + 2));
+    if (end <= start || end - start > 0x10000) continue;
+    const uint32_t old_number = HighlightNumber(U32(items + 4 * button));
+    if (!old_number) continue;
+    const uint32_t size = end - start;
     const uint32_t copy = REX_KERNEL_MEMORY()->SystemHeapAlloc(size);
-    if (!copy) return;
-    std::memcpy(g_base + copy, g_base + s2, size);
-    const uint32_t delta = copy - s2;
+    if (!copy) continue;
+    std::memcpy(g_base + copy, g_base + start, size);
+    const uint32_t delta = copy - start;
     for (uint32_t w = 0; w + 4 <= size; w += 4) {
       const uint32_t v = U32(copy + w);
-      if (v >= s2 && v < e2) W32(copy + w, v + delta);
+      if (v >= start && v < end) W32(copy + w, v + delta);
     }
-    const uint32_t number = 16 + uint32_t(r);
-    const std::string name = "options_3d_PORT_" + std::to_string(r + 3);
-    const uint32_t name_ptr = Intern(name);
-    const float dy = row_dy(uint32_t(r) + 2, y2);
-    for (uint32_t k = 0; k < 6; ++k) {
-      const uint32_t it = U32(items + 4 * (row2 + k)) + delta;
-      clones.push_back(it);
-      if (Str(U32(it)) == old_name) W32(it, name_ptr);
-      ShiftItem(it, dy);
-      RenumberExpr(it + 216, old_number, number);  // visibleExp
-      RenumberExpr(it + 248, old_number, number);  // forecolorAExp
-      // Label text
+    constexpr uint32_t kNumber = 60;
+    std::vector<uint32_t> row;
+    for (uint32_t k = 0; k < 5; ++k) {
+      const uint32_t it = U32(items + 4 * (button - 3 + k)) + delta;
+      row.push_back(it);
+      if (k == 3) W32(it, Intern("bo1zm_split_opener"));
+      ShiftItem(it, 0, kRowSpacing);
+      RenumberExpr(it + 216, old_number, kNumber);
+      RenumberExpr(it + 248, old_number, kNumber);
       const uint32_t td = U32(it + 204);
-      if (td && Readable(td, 140) && U32(it + 176) != kItemMulti) {
+      if (td && Readable(td, 140)) {
         const uint32_t exp = U32(td + 132);
-        if (exp && Readable(exp, 16) && U32(exp + 8) && U32(U32(exp + 12)) == 0 && U32(U32(exp + 12) + 4) == 2)
-          W32(U32(exp + 12) + 8, Intern(row.label));
+        if (exp && Readable(exp, 16) && U32(exp + 8) && U32(U32(exp + 12) + 4) == 2 &&
+            Str(U32(U32(exp + 12) + 8)) == "@MENU_BRIGHTNESS_CAPS")
+          W32(U32(exp + 12) + 8, Intern("PC PORT SETTINGS"));
       }
-      // Event scripts: highlight number, item name, hint
-      for (uint32_t h = U32(it + 268), hn = 0; h && hn < 32 && Readable(h, 12); h = U32(h + 8), ++hn) {
-        for (uint32_t s = U32(h + 4), sn = 0; s && sn < 64 && Readable(s, 44); s = U32(s + 40), ++sn) {
-          RenumberExpr(s + 4, old_number, number);
-          const std::string_view action = Str(U32(s + 28));
-          if (action.empty()) continue;
-          std::string a = ReplaceAll(std::string(action), "ui_highlight " + std::to_string(old_number),
-                                     "ui_highlight " + std::to_string(number));
-          a = ReplaceAll(a, "\"" + old_name + "\"", "\"" + name + "\"");
-          a = SetHint(a, row.hint);
-          if (a != action) W32(s + 28, Intern(a));
-        }
-      }
-      if (U32(it + 176) == kItemMulti) {
-        Row r2{"", row.dvar, row.choices};
-        PatchRow(it, r2);
-      }
+      ForEachScript(it, [&](uint32_t, uint32_t s) {
+        RenumberExpr(s + 4, old_number, kNumber);
+        const std::string_view action = Str(U32(s + 28));
+        if (action.empty()) return;
+        std::string a = ReplaceAll(std::string(action), "ui_highlight " + std::to_string(old_number),
+                                   "ui_highlight " + std::to_string(kNumber));
+        a = ReplaceAll(a, "open ingameoptions_brightness", std::string("open ") + kIngamePageName);
+        a = SetHint(a, "Graphics and cheats for this game.");
+        if (a != action) W32(s + 28, Intern(a));
+      });
     }
+    std::vector<uint32_t> out;
+    for (uint32_t i = 0; i <= button + 1; ++i) out.push_back(U32(items + 4 * i));  // after BRIGHTNESS
+    out.insert(out.end(), row.begin(), row.end());
+    for (uint32_t i = button + 2; i < count; ++i) out.push_back(U32(items + 4 * i));
+    const uint32_t array = REX_KERNEL_MEMORY()->SystemHeapAlloc(uint32_t(4 * out.size()));
+    if (!array) continue;
+    for (size_t i = 0; i < out.size(); ++i) W32(array + 4 * uint32_t(i), out[i]);
+    W32(menu + 416, array);
+    W32(menu + 188, uint32_t(out.size()));
+    REXLOG_INFO("bo1zm: ingameoptions at {:08X} (split screen): PC PORT SETTINGS added below BRIGHTNESS", menu);
   }
-  // Move the two original rows up.
-  for (uint32_t k = 0; k < 6; ++k) ShiftItem(U32(items + 4 * (row1 + k)), row_dy(0, y1));
-  for (uint32_t k = 0; k < 6; ++k) ShiftItem(U32(items + 4 * (row2 + k)), row_dy(1, y2));
+}
+
+// Main menu page: GRAPHICS only, in the place of the last row (just above the hint line).
+void TrimFrontEndPage(uint32_t menu) {
+  const uint32_t items = U32(menu + 416), count = U32(menu + 188);
+  if (count != 27 || !Readable(items, 4 * count)) return;  // trimmed already, or not the page we know
+  if (U32(U32(items) + 208) != menu) return;               // only the live copy (its items' parent)
+  RowBlock graphics, god;
+  if (!FindRowBlock(items, count, "bo1zm_graphics", &graphics) || !FindRowBlock(items, count, "bo1zm_god", &god) ||
+      god.index != graphics.index + 6) {
+    return;  // the first pass (labels, dvars) has not run on this copy yet
+  }
+  const float dy = F32(U32(items + 4 * (god.index + 5)) + 8) - F32(U32(items + 4 * (graphics.index + 5)) + 8);
+  for (uint32_t k = 0; k < 6; ++k) ShiftItem(U32(items + 4 * (graphics.index + k)), 0, dy);
   std::vector<uint32_t> out;
-  for (uint32_t i = 0; i < row2 + 6; ++i) out.push_back(U32(items + 4 * i));
-  out.insert(out.end(), clones.begin(), clones.end());
-  for (uint32_t i = row2 + 6; i < count; ++i) out.push_back(U32(items + 4 * i));
+  for (uint32_t i = 0; i < count; ++i)
+    if (i < god.index || i >= god.index + 6) out.push_back(U32(items + 4 * i));
   const uint32_t array = REX_KERNEL_MEMORY()->SystemHeapAlloc(uint32_t(4 * out.size()));
   if (!array) return;
   for (size_t i = 0; i < out.size(); ++i) W32(array + 4 * uint32_t(i), out[i]);
   W32(menu + 416, array);
   W32(menu + 188, uint32_t(out.size()));
-  REXLOG_INFO("bo1zm: PC PORT SETTINGS page: {} rows ({} items)", total_rows, out.size());
+  REXLOG_INFO("bo1zm: PC PORT SETTINGS page (main menu): GRAPHICS");
+}
+
+// The source of the in-match page's rows: the Options' PLAYER NAME INDICATOR row (in a match), shown in both
+// layouts (single player and split screen), unlike the 3D row.
+bool FindIngameSourceRow(uint32_t* src_menu, std::string* src_name, uint32_t* src_items, RowBlock* block) {
+  for (const char* name : {"ingameoptions"}) {
+    for (const uint32_t m : FindMenus(name)) {
+      const uint32_t items = U32(m + 416), count = U32(m + 188);
+      if (!Readable(items, 4 * count) || U32(U32(items) + 208) != m) continue;  // the copy the UI uses
+      if (FindRowBlock(items, count, "team_indicator", block)) {
+        *src_menu = m;
+        *src_name = name;
+        *src_items = items;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// The in-match page: `ingame_difficulty` enlarged (frame, title) and refilled with the port's rows.
+void BuildIngamePage() {
+  uint32_t src_menu = 0, src_items = 0;
+  std::string src_name;
+  RowBlock src;
+  if (!FindIngameSourceRow(&src_menu, &src_name, &src_items, &src)) return;
+  for (const uint32_t menu : FindMenus(kIngamePage)) {
+    const uint32_t items = U32(menu + 416), count = U32(menu + 188);
+    if (count != 27 || !Readable(items, 4 * count)) continue;  // built already, or not the popup we know
+    // Frame: dim (0), box (1), box image (2), title (3). The popup's text and buttons (4..26) are left out.
+    constexpr float kX = -200, kW = 400, kTop = -112, kH = 222;
+    auto set_rect = [&](uint32_t rect, float x, float y, float w, float h) {
+      WF32(rect, x);
+      WF32(rect + 4, y);
+      WF32(rect + 8, w);
+      WF32(rect + 12, h);
+    };
+    // (The menu's own rect stays: the UI moves every item by the menu's offset from its initial rect.)
+    const float mx = F32(menu + 4), my = F32(menu + 8);  // rectClient is relative to the menu
+    for (uint32_t k : {1u, 2u}) {
+      const uint32_t it = U32(items + 4 * k);
+      set_rect(it + 4, kX, kTop, kW, k == 2 ? kH - 2 : kH);
+      set_rect(it + 28, kX - mx, kTop - my, kW, k == 2 ? kH - 2 : kH);
+    }
+    const uint32_t title = U32(items + 12);
+    set_rect(title + 4, kX + 15, kTop + 15, kW - 30, 20);
+    set_rect(title + 28, kX + 15 - mx, kTop + 15 - my, kW - 30, 20);
+    const uint32_t td = U32(title + 204);
+    if (td && Readable(td, 140)) {
+      const uint32_t exp = U32(td + 132);
+      if (exp && Readable(exp, 16) && U32(exp + 8)) W32(U32(exp + 12) + 8, Intern("PC PORT SETTINGS"));
+    }
+    // The popup's own scripts: B went back to the pause menu ("close self ; open pausedmenu ; close self ;") over the
+    // still open Options, and it toggled the blur that Options keeps on. Now it only closes, back to Options.
+    for (uint32_t h = U32(menu + 292), hn = 0; h && hn < 32 && Readable(h, 12); h = U32(h + 8), ++hn) {
+      for (uint32_t s = U32(h + 4), sn = 0; s && sn < 64 && Readable(s, 44); s = U32(s + 40), ++sn) {
+        const std::string_view action = Str(U32(s + 28));
+        if (action.empty()) continue;
+        std::string a = ReplaceAll(std::string(action), "open pausedmenu ;", "");
+        a = ReplaceAll(a, "deactivateBlur ;", ";");
+        a = ReplaceAll(a, "activateBlur ;", ";");
+        if (a != action) W32(s + 28, Intern(a));
+      }
+    }
+    std::vector<uint32_t> out = {U32(items), U32(items + 4), U32(items + 8), title};
+    const float row_x = -143.5f, first_y = kTop + 50;  // rows (375 wide with their backgrounds) centred in the box
+    for (size_t r = 0; r < kIngameRows.size(); ++r) {
+      const auto row = CloneRow(src_menu, src_items, src, src_name, menu, kIngamePage, 40 + uint32_t(r),
+                                "bo1zm_ingame_" + std::to_string(r), kIngameRows[r], row_x,
+                                first_y + float(r) * kRowSpacing);
+      if (row.size() != 6) return;
+      out.insert(out.end(), row.begin(), row.end());
+    }
+    const uint32_t array = REX_KERNEL_MEMORY()->SystemHeapAlloc(uint32_t(4 * out.size()));
+    if (!array) return;
+    for (size_t i = 0; i < out.size(); ++i) W32(array + 4 * uint32_t(i), out[i]);
+    W32(menu + 416, array);
+    W32(menu + 188, uint32_t(out.size()));
+    REXLOG_INFO("bo1zm: PC PORT SETTINGS page (in a match) at {:08X}: {} rows", menu, kIngameRows.size());
+  }
+}
+
+// In a match: the Options row bound to bo1zm_god becomes PC PORT SETTINGS, which opens the in-match page.
+void MakeIngameOpener() {
+  bool page = false;  // only once the in-match page is there
+  for (const uint32_t menu : FindMenus(kIngamePage)) page |= U32(menu + 188) != 27;
+  if (!page) return;
+  for (const char* name : {"ingameoptions", "ingameoptions_splitscreen"}) {
+    for (const uint32_t m : FindMenus(name)) {
+      const uint32_t items = U32(m + 416), count = U32(m + 188);
+      RowBlock row;
+      // Every copy of the row (the menu has two layouts).
+      for (int n = 0; n < 4 && Readable(items, 4 * count) && FindRowBlock(items, count, "bo1zm_god", &row); ++n) {
+      for (uint32_t k = 3; k < 5; ++k) {  // the two label items
+        const uint32_t td = U32(U32(items + 4 * (row.index + k)) + 204);
+        if (!td || !Readable(td, 140)) continue;
+        const uint32_t exp = U32(td + 132);
+        if (exp && Readable(exp, 16) && U32(exp + 8)) W32(U32(exp + 12) + 8, Intern("PC PORT SETTINGS"));
+      }
+      const uint32_t multi = U32(items + 4 * (row.index + 5));
+      PatchRow(multi, Row{"", "bo1zm_one", {{"", "1"}}});
+      const uint32_t focus = U32(U32(multi + 204) + 136);
+      W32(U32(focus + 4) + 388, 1);  // actionOnEnterPressOnly: A runs the row's action
+      bool set = false;
+      ForEachScript(multi, [&](uint32_t handler, uint32_t s) {
+        if (set || Str(U32(handler)) != "action") return;
+        W32(s + 28, Intern(std::string("play \"uin_navigation_click\" ; open ") + kIngamePage + " ;"));
+        set = true;
+      });
+      REXLOG_INFO("bo1zm: {} at {:08X}: PC PORT SETTINGS opens the in-match page", name, m);
+      }
+    }
+  }
 }
 
 // --- dvars <-> settings --------------------------------------------------------------------------------------
@@ -520,75 +773,70 @@ void SyncSettings() {
     saved = LoadSettings();
     if (auto it = saved.find("bo1zm_graphics"); it != saved.end())
       rex::cvar::SetFlagByName("bo1zm_graphics_preset", it->second);
-    if (auto it = saved.find("bo1zm_god"); it != saved.end())
-      rex::cvar::SetFlagByName("bo1zm_god", it->second == "1" ? "true" : "false");
   }
   const std::string preset = REXCVAR_GET(bo1zm_graphics_preset);
-  const std::string god = REXCVAR_GET(bo1zm_god) ? "1" : "0";
   std::string value;
   if (!DvarString("bo1zm_one", &value)) bo1zm::QueueCommand("set bo1zm_one 1");
-  // Graphics
+  // Graphics: kept for the next start (bo1zm_menu.txt).
   if (!DvarString("bo1zm_graphics", &value)) {
     bo1zm::QueueCommand("set bo1zm_graphics " + preset);
   } else if (value != preset && !value.empty()) {
     rex::cvar::SetFlagByName("bo1zm_graphics_preset", value);
-    saved["bo1zm_graphics"] = value;
+    saved = {{"bo1zm_graphics", value}};
     SaveSettings(saved);
     REXLOG_INFO("bo1zm: graphics preset {} (menu)", value);
   }
-  // God mode
-  if (!DvarString("bo1zm_god", &value)) {
-    bo1zm::QueueCommand("set bo1zm_god " + god);
-  } else if (value != god && !value.empty()) {
-    rex::cvar::SetFlagByName("bo1zm_god", value == "1" ? "true" : "false");
-    saved["bo1zm_god"] = value == "1" ? "1" : "0";
-    SaveSettings(saved);
-    REXLOG_INFO("bo1zm: god mode {} (menu)", value == "1" ? "on" : "off");
-  }
-  // Cheats: the port dvar's value is the game dvar's. A value other than the default is kept set (maps reset some
-  // of these when they load); going back to the default sets it once.
+
+  // Cheats: per game, all players, not saved. Every match starts with them off (god mode: the bo1zm_god setting,
+  // false unless the toml says otherwise). The port dvar's value is the game dvar's; a value other than the default
+  // is kept set (maps reset some of these when they load), going back to the default sets it once. Only in a match:
+  // the front end is a level too, and its main menu is drawn on a TV in the 3D scene (third person hid it).
   struct Cheat {
     const char* port;
-    const char* game;
+    const char* game;  // nullptr: read by a patched script (bo1zm_script_patch.cpp)
     const char* def;
   };
   static const Cheat kCheats[] = {
-      {"bo1zm_ammo", nullptr, "0"},  // read by the patched player script (bo1zm_script_patch.cpp)
-      {"bo1zm_fov", "cg_fov", "65"},
-      {"bo1zm_speed", "g_speed", "190"},          {"bo1zm_jump", "jump_height", "39"},
-      {"bo1zm_sprint", "player_sprintUnlimited", "0"}, {"bo1zm_thirdperson", "cg_thirdPerson", "0"},
+      {"bo1zm_god", nullptr, "0"},          {"bo1zm_ammo", nullptr, "0"},
+      {"bo1zm_fov", "cg_fov", "65"},         {"bo1zm_speed", "g_speed", "190"},
+      {"bo1zm_jump", "jump_height", "39"},   {"bo1zm_sprint", "player_sprintUnlimited", "0"},
+      {"bo1zm_thirdperson", "cg_thirdPerson", "0"},
   };
-  // Only in a match: the front end is a level too, and its main menu is drawn on a TV in the 3D scene (third person
-  // put the camera behind the player and hid the menu). In the front end the game's defaults are put back.
   std::string map;
   const bool in_match = DvarString("mapname", &map) && !map.empty() && map != "frontend";
-  static std::map<std::string, std::string> seen;     // port dvar -> value last seen (for saving)
+  static std::string match_map;  // the map whose match the cheats belong to
+  const bool new_match = in_match && map != match_map;
+  match_map = in_match ? map : std::string();
+  static std::map<std::string, std::string> seen;     // port dvar -> value last seen (for the log)
   static std::map<std::string, std::string> applied;  // port dvar -> value last applied to the game dvar
   for (const Cheat& c : kCheats) {
-    if (!DvarString(c.port, &value)) {
-      auto it = saved.find(c.port);
-      bo1zm::QueueCommand(std::string("set ") + c.port + " " + (it != saved.end() ? it->second : c.def));
+    const std::string def = (c.port == std::string_view("bo1zm_god") && REXCVAR_GET(bo1zm_god)) ? "1" : c.def;
+    if (!DvarString(c.port, &value) || new_match) {
+      bo1zm::QueueCommand(std::string("set ") + c.port + " " + def);
+      seen[c.port] = def;
+      if (new_match && c.game) {
+        double current = 0;
+        if (bo1zm::DvarNumber(c.game, &current) && std::fabs(current - std::atof(def.c_str())) > 1e-4)
+          bo1zm::QueueCommand(std::string("set ") + c.game + " " + def);
+        applied[c.port] = def;
+      }
       continue;
     }
     if (value.empty()) continue;
-    std::string& last_seen = seen[c.port];
-    if (value != last_seen) {
-      if (!last_seen.empty()) REXLOG_INFO("bo1zm: {} = {} (menu)", c.port, value);
-      last_seen = value;
-      if (saved[c.port] != value) {
-        saved[c.port] = value;
-        SaveSettings(saved);
-      }
+    if (value != seen[c.port]) {
+      REXLOG_INFO("bo1zm: {} = {} (menu)", c.port, value);
+      seen[c.port] = value;
     }
     if (!c.game) continue;
-    const std::string wanted = in_match ? value : std::string(c.def);
+    const std::string wanted = in_match ? value : def;
     std::string& last = applied[c.port];
     double current = 0;
     const bool registered = bo1zm::DvarNumber(c.game, &current);
-    if (registered && (wanted != c.def || wanted != last) && std::fabs(current - std::atof(wanted.c_str())) > 1e-4)
+    if (registered && (wanted != def || wanted != last) && std::fabs(current - std::atof(wanted.c_str())) > 1e-4)
       bo1zm::QueueCommand(std::string("set ") + c.game + " " + wanted);
     if (registered) last = wanted;
   }
+  if (new_match) REXLOG_INFO("bo1zm: new match on {}: cheats off", map);
 }
 
 }  // namespace
@@ -606,11 +854,14 @@ void MenusTick(uint8_t* base) {
   const auto start = std::chrono::steady_clock::now();
   SyncSettings();
   PatchMenu("options_3d", kRows, true);
-  for (const uint32_t menu : FindMenus("options_3d")) ExpandPage(menu);
+  for (const uint32_t menu : FindMenus("options_3d")) TrimFrontEndPage(menu);
   PatchMenu("options", kOptionsRows, false);
-  // In a match (pause menu > Options): the hidden 3D crosshair row becomes GOD MODE.
+  // In a match: pause menu > Options > PC PORT SETTINGS opens the in-match page (graphics and cheats).
   PatchMenu("ingameoptions", kRows, true);
   PatchMenu("ingameoptions_splitscreen", kRows, true);
+  BuildIngamePage();
+  MakeIngameOpener();
+  AddSplitscreenOpener();
   const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
   if (ms > 10.0) REXLOG_WARN("bo1zm: menu pass took {:.1f} ms ({} regions)", ms, g_committed.size());
 }
