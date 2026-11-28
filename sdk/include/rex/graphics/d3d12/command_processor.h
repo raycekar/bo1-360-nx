@@ -14,8 +14,11 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <deque>
 #include <memory>
+#include <mutex>
+#include <thread>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -66,6 +69,10 @@ class D3D12CommandProcessor : public CommandProcessor {
     assert_true(submission_open_);
     return deferred_command_list_;
   }
+
+  // With the replay thread, waits until every ended submission is on the D3D12 queue. Call before
+  // using the direct queue for anything that must come after them (UpdateTileMappings, Signal).
+  void FlushReplay();
 
   uint64_t GetCurrentSubmission() const { return submission_current_; }
   uint64_t GetCompletedSubmission() const { return submission_completed_; }
@@ -458,6 +465,26 @@ class D3D12CommandProcessor : public CommandProcessor {
   ID3D12GraphicsCommandList* command_list_ = nullptr;
   ID3D12GraphicsCommandList1* command_list_1_ = nullptr;
   DeferredCommandList deferred_command_list_;
+
+  // Replay thread (d3d12_replay_thread): EndSubmission hands the recorded command stream and its
+  // allocator over; the thread replays it into command_list_ (which it owns while running), executes
+  // it and signals submission_fence_, in submission order.
+  struct ReplayJob {
+    std::vector<uintmax_t> stream;
+    ID3D12CommandAllocator* command_allocator = nullptr;
+    uint64_t fence_value = 0;
+  };
+  void ReplayThreadMain();
+  void StopReplayThread();
+  std::thread replay_thread_;
+  std::mutex replay_mutex_;
+  std::condition_variable replay_cond_;
+  std::condition_variable replay_idle_cond_;
+  std::deque<ReplayJob> replay_queue_;
+  std::vector<std::vector<uintmax_t>> replay_free_streams_;
+  uint32_t replay_pending_ = 0;
+  bool replay_stop_ = false;
+  std::unique_ptr<DeferredCommandList> replay_list_;
 
   bool debug_markers_enabled_ = false;
 

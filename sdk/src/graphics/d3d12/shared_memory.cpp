@@ -283,6 +283,8 @@ bool D3D12SharedMemory::AllocateSparseHostGpuMemoryRange(uint32_t offset_allocat
   const ui::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
   ID3D12Device* device = provider.GetDevice();
   ID3D12CommandQueue* direct_queue = provider.GetDirectQueue();
+  // Ended submissions first (the replay thread may still hold some).
+  command_processor_.FlushReplay();
 
   D3D12_HEAP_DESC heap_desc = {};
   heap_desc.SizeInBytes = length_bytes;
