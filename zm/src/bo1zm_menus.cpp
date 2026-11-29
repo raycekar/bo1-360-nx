@@ -52,8 +52,28 @@ constexpr int kMenuSlotsAround = 600;
 // GenericEventHandler {name, script, next}; GenericEventScript: action +28, next +40.
 constexpr int kItemMulti = 10;
 
-uint32_t U32(uint32_t a) { return __builtin_bswap32(*reinterpret_cast<uint32_t*>(g_base + a)); }
-void W32(uint32_t a, uint32_t v) { *reinterpret_cast<uint32_t*>(g_base + a) = __builtin_bswap32(v); }
+// Every guest access here may hit memory a zone just freed (map loads unload the front end's menus while a pass
+// runs, and the readable-range cache below is only refreshed every 8 s): copies go through SEH, and a fault reads as
+// 0 / is dropped instead of taking the game down (Nacht crashed this way, 2026-11-28).
+// Through a volatile pointer: the copy stays a real call inside __try. (Clang catches only faults raised in calls
+// made inside __try; inlined, the copy was merged with the caller's memchr and read the source outside the guard.)
+void* (*volatile g_copy)(void*, const void*, size_t) = &std::memcpy;
+__attribute__((noinline)) bool SafeCopy(void* dst, const void* src, size_t n) {
+  __try {
+    g_copy(dst, src, n);
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+}
+uint32_t U32(uint32_t a) {
+  uint32_t v = 0;
+  return SafeCopy(&v, g_base + a, 4) ? __builtin_bswap32(v) : 0;
+}
+void W32(uint32_t a, uint32_t v) {
+  const uint32_t be = __builtin_bswap32(v);
+  SafeCopy(g_base + a, &be, 4);
+}
 
 // Committed guest ranges seen this pass (VirtualQuery over the 4 GB guest arena is slow: thousands of calls per
 // pass made every frame of the pass take seconds). Cleared at the start of each pass.
@@ -79,10 +99,25 @@ bool Readable(uint32_t a, uint32_t n = 4) {
   return end <= e;
 }
 
+// A guest string, copied (safely, 64 bytes at a time up to its NUL) into one of a few rotating buffers: callers
+// compare or copy it right away.
 std::string_view Str(uint32_t a) {
   if (!a || !Readable(a, 1)) return {};
-  const char* s = reinterpret_cast<const char*>(g_base + a);
-  return std::string_view(s, strnlen(s, 1024));
+  static thread_local char buffers[4][1025];
+  static thread_local int next = 0;
+  char* out = buffers[next = (next + 1) & 3];
+  size_t len = 0;
+  while (len < 1024) {
+    char chunk[64];
+    const size_t n = std::min<size_t>(64, 1024 - len);
+    if (!SafeCopy(chunk, g_base + a + len, n)) break;
+    const void* nul = std::memchr(chunk, 0, n);
+    const size_t take = nul ? size_t(static_cast<const char*>(nul) - chunk) : n;
+    std::memcpy(out + len, chunk, take);
+    len += take;
+    if (nul) break;
+  }
+  return std::string_view(out, len);
 }
 
 // Port strings live in a guest heap block for the whole run (menus keep pointers to them).
@@ -449,7 +484,7 @@ std::vector<uint32_t> CloneRow(uint32_t src_menu_addr, uint32_t src_items, const
   const float dy = client_coords ? y - F32(src_multi + 32) : y - F32(src_multi + 8);
   const uint32_t copy = REX_KERNEL_MEMORY()->SystemHeapAlloc(size);
   if (!copy) return {};
-  std::memcpy(g_base + copy, g_base + src.start, size);
+  if (!SafeCopy(g_base + copy, g_base + src.start, size)) return {};
   const uint32_t delta = copy - src.start;
   for (uint32_t w = 0; w + 4 <= size; w += 4) {
     const uint32_t v = U32(copy + w);
@@ -544,7 +579,7 @@ void AddSplitscreenOpener() {
     const uint32_t size = end - start;
     const uint32_t copy = REX_KERNEL_MEMORY()->SystemHeapAlloc(size);
     if (!copy) continue;
-    std::memcpy(g_base + copy, g_base + start, size);
+    if (!SafeCopy(g_base + copy, g_base + start, size)) continue;
     const uint32_t delta = copy - start;
     for (uint32_t w = 0; w + 4 <= size; w += 4) {
       const uint32_t v = U32(copy + w);
