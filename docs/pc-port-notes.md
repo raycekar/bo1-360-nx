@@ -30,6 +30,7 @@ RTX 3060 Laptop, Windows 11, 1280x720 windowed.
 | `d3d12_adapter` | -1 | -1 now prefers the high-performance GPU (hybrid laptops ran on the iGPU before) |
 | `net_lan_address`, `net_system_link_peers` | "" | Two copies on one PC: 127.0.0.1 / 127.0.0.2, each other as peers |
 | `kernel_poll_yield` | false | SwitchToThread after an empty zero-timeout wait (BO1 polls ~200,000 times/s) |
+| `d3d12_pipeline_wait_budget_ms` | 8 | Per frame, how long draws may wait for a pipeline still being built before being skipped (skipped draws = flickering models; cold cache on Kino: hundreds of skips per 10 s -> mostly 0) |
 | `d3d12_replay_thread` | true | Fill and submit D3D12 command lists on a second thread |
 | `shared_memory_invalidation_pages` | 64 | Pages marked stale around a CPU write to GPU-used memory (keep 64 for BO1) |
 

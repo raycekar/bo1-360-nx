@@ -53,6 +53,18 @@ REXCVAR_DEFINE_BOOL(d3d12_replay_thread, true, "GPU/D3D12",
                     "thread (takes ~15 % off the GPU command thread at 4 split-screen views)")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 
+REXCVAR_DEFINE_INT32(d3d12_pipeline_wait_budget_ms, 8, "GPU/D3D12",
+                     "Per frame: how long draws may wait for a pipeline still being created before being skipped "
+                     "(skipped draws make models flicker; waiting is a short stall). 0 = never wait.")
+    .range(0, 100);
+
+namespace {
+// Pipeline waits in the current frame (reset at each swap) and totals for the [pipeline-wait] log.
+double g_pipeline_wait_ms = 0;
+double g_pipeline_wait_total_ms = 0;
+uint64_t g_pipeline_skipped_draws = 0;
+}  // namespace
+
 extern "C" IMAGE_DOS_HEADER __ImageBase;  // this DLL's base, for caller offsets in logs
 
 namespace rex::graphics::d3d12 {
@@ -1915,6 +1927,21 @@ void D3D12CommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbu
   SCOPE_profile_cpu_f("gpu");
   vertex_buffers_in_sync_[0] = 0;
   vertex_buffers_in_sync_[1] = 0;
+  {
+    // New frame: a new pipeline-wait budget. [pipeline-wait] every 10 s when something waited or was skipped.
+    g_pipeline_wait_ms = 0;
+    static auto window = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    if (now - window >= std::chrono::seconds(10)) {
+      if (g_pipeline_skipped_draws || g_pipeline_wait_total_ms > 0) {
+        REXGPU_INFO("[pipeline-wait] 10 s: waited {:.0f} ms for pipelines being created, {} draws skipped",
+                    g_pipeline_wait_total_ms, g_pipeline_skipped_draws);
+      }
+      g_pipeline_wait_total_ms = 0;
+      g_pipeline_skipped_draws = 0;
+      window = now;
+    }
+  }
 
   if (!graphics_system_)
     return;
@@ -2422,7 +2449,24 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
   }
   if (REXCVAR_GET(async_shader_compilation) &&
       pipeline_cache_->GetD3D12PipelineByHandle(pipeline_handle) == nullptr) {
-    return true;
+    // The pipeline is still being created on another thread. Skipping the draw makes models flicker (gone for a
+    // frame or a few); waiting for it, within a per-frame budget, draws it instead at the cost of a short stall.
+    const double budget = double(REXCVAR_GET(d3d12_pipeline_wait_budget_ms));
+    if (g_pipeline_wait_ms < budget) {
+      const auto start = std::chrono::steady_clock::now();
+      double waited = 0;
+      while (pipeline_cache_->GetD3D12PipelineByHandle(pipeline_handle) == nullptr &&
+             g_pipeline_wait_ms + waited < budget) {
+        std::this_thread::yield();
+        waited = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+      }
+      g_pipeline_wait_ms += waited;
+      g_pipeline_wait_total_ms += waited;
+    }
+    if (pipeline_cache_->GetD3D12PipelineByHandle(pipeline_handle) == nullptr) {
+      ++g_pipeline_skipped_draws;
+      return true;
+    }
   }
 
   // Update the textures - this may bind pipelines.
