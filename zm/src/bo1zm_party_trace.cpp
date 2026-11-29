@@ -67,3 +67,10 @@ PARTY_HOOK(823EF6C0, 12)
 PARTY_HOOK(823F2D40, 13)
 PARTY_HOOK(823F07A0, 14)
 PARTY_HOOK(823F0AE8, 15)
+
+REX_EXTERN(__imp__sub_823F3890);
+REX_HOOK_RAW(sub_823F3890) {  // party host frame: log the party object once
+  static std::atomic<uint32_t> seen{0};
+  if (REXCVAR_GET(log_party) && seen.exchange(ctx.r3.u32) != ctx.r3.u32) REXLOG_INFO("[party] host party object {:08X}", ctx.r3.u32);
+  __imp__sub_823F3890(ctx, base);
+}
