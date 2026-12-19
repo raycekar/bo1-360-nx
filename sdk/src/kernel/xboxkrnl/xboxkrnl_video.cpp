@@ -13,6 +13,7 @@
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -802,12 +803,18 @@ static void CountGuestFrame() {
   static uint32_t frames = 0;
   static uint32_t slow = 0;
   static double worst_ms = 0;
+  // Pacing: spread of the frame times (standard deviation) and frames more than 2 ms off a 60 Hz frame. An even
+  // 60 fps has both near 0; the same 60 fps alternating 12 / 22 ms (uneven pacing) has a large spread.
+  static double sum_sq = 0;
+  static uint32_t uneven = 0;
   const auto now = clock::now();
   const double ms = std::chrono::duration<double, std::milli>(now - last).count();
   last = now;
   ++frames;
   worst_ms = std::max(worst_ms, ms);
   if (ms > 33.4) ++slow;
+  sum_sq += ms * ms;
+  if (std::fabs(ms - 16.667) > 2.0) ++uneven;
   static bool started = false;
   if (ms >= 100.0 && started) {
     REXKRNL_WARN("[hitch] frame took {:.1f} ms", ms);
@@ -816,12 +823,18 @@ static void CountGuestFrame() {
   started = true;
   const double window_ms = std::chrono::duration<double, std::milli>(now - window_start).count();
   if (window_ms >= 10000.0) {
-    REXKRNL_INFO("[frames] {:.0f} s: {} frames, {:.1f} fps, average {:.1f} ms, worst {:.1f} ms, {} over 33 ms",
-                 window_ms / 1000.0, frames, frames * 1000.0 / window_ms, window_ms / frames, worst_ms, slow);
+    const double mean = window_ms / frames;
+    const double spread = std::sqrt(std::max(0.0, sum_sq / frames - mean * mean));
+    REXKRNL_INFO(
+        "[frames] {:.0f} s: {} frames, {:.1f} fps, average {:.1f} ms, worst {:.1f} ms, {} over 33 ms, "
+        "spread {:.2f} ms, {} uneven",
+        window_ms / 1000.0, frames, frames * 1000.0 / window_ms, mean, worst_ms, slow, spread, uneven);
     window_start = now;
     frames = 0;
     slow = 0;
     worst_ms = 0;
+    sum_sq = 0;
+    uneven = 0;
   }
 }
 

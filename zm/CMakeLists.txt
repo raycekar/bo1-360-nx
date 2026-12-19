@@ -22,6 +22,7 @@ set(BO1ZM_SOURCES
     src/bo1zm_console.cpp
     src/bo1zm_options.cpp
     src/bo1zm_menus.cpp
+    src/bo1zm_framerate.cpp
     src/bo1zm_party_trace.cpp
 )
 

@@ -227,6 +227,7 @@ REX_HOOK_RAW(sub_8237AD78) {  // Dvar_RegisterVariant
 REX_EXTERN(__imp__sub_823112E0);
 REX_EXTERN(__imp__sub_82315590);
 REX_HOOK_RAW(sub_82315590) {  // Com_Frame
+  bo1zm::FramePacingTick();
   bo1zm::OptionsTick();
   bo1zm::MenusTick(base);
   std::deque<std::string> lines;

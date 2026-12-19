@@ -13,4 +13,6 @@ bool DvarNumber(const std::string& name, double* out);
 void OptionsTick();
 // Called at the start of every game frame on the main thread (bo1zm_menus.cpp: the in-game PC PORT SETTINGS page).
 void MenusTick(uint8_t* base);
+// Called at the start of every game frame on the main thread (bo1zm_framerate.cpp: the 60 fps limiter).
+void FramePacingTick();
 }  // namespace bo1zm

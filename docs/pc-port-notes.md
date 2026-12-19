@@ -33,6 +33,13 @@ RTX 3060 Laptop, Windows 11, 1280x720 windowed.
 | `d3d12_pipeline_wait_budget_ms` | 8 | Per frame, how long draws may wait for a pipeline still being built before being skipped (skipped draws = flickering models; cold cache on Kino: hundreds of skips per 10 s -> mostly 0) |
 | `d3d12_replay_thread` | true | Fill and submit D3D12 command lists on a second thread |
 | `shared_memory_invalidation_pages` | 64 | Pages marked stale around a CPU write to GPU-used memory (keep 64 for BO1) |
+| `bo1zm_frame_pacing` | port | port = precise 60 fps limiter at the start of Com_Frame, game `r_vsync` kept at 0; console = the game's own `r_vsync` (uneven under emulation) |
+| `bo1zm_target_fps` | 60 | Limiter rate (30-240) |
+
+Frame pacing (approach from LucioXerus/bo1-recomp, MIT). The `[frames]` log line (`log_frame_stats`) now also gives
+the spread (standard deviation) of frame times and the frames more than 2 ms off 16.7 ms. Kino solo, 60 s each,
+2026-12-18: console 0.80-1.41 ms spread, up to 54 uneven frames per 10 s; port 0.46-0.59 ms (one window 0.88), 2-4
+uneven (one 23).
 
 Graphics presets (the game's own dvars; the engine caps dynamic and shadow-casting lights at 4 and the LOD scale at
 1, so "above the 360" means detail and sharpness, not more lights):
