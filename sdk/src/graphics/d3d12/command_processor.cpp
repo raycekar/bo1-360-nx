@@ -63,7 +63,15 @@ namespace {
 double g_pipeline_wait_ms = 0;
 double g_pipeline_wait_total_ms = 0;
 uint64_t g_pipeline_skipped_draws = 0;
+// Vertex index window (IssueDraw): buffers at most this big are requested whole as before.
+constexpr uint32_t kVertexWindowMinBytes = 64 * 1024;
+uint64_t g_vertex_window_draws = 0;
+uint64_t g_vertex_window_saved_bytes = 0;
 }  // namespace
+
+REXCVAR_DEFINE_BOOL(d3d12_vertex_upload_index_window, true, "GPU/D3D12",
+                    "Request only the part of a large vertex buffer a draw can fetch (between the min and max vertex "
+                    "index registers) instead of the whole buffer");
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;  // this DLL's base, for caller offsets in logs
 
@@ -1914,6 +1922,88 @@ void D3D12CommandProcessor::WriteRegistersFromMem(uint32_t start_index, uint32_t
   CommandProcessor::WriteRegistersFromMem(start_index, base, num_registers);
 }
 
+namespace {
+// Lowest and highest index in a guest index buffer, upper 8 bits ignored (the GPU uses 24-bit vertex indices), the
+// primitive reset index skipped. Swap: 0 none, 1 bytes in 16 bits, 2 bytes in 32 bits, 3 halves in 32 bits.
+template <typename T, int Swap>
+void ScanIndexRange(const T* indices, uint32_t count, bool reset_enabled, uint32_t reset, uint32_t& lo,
+                    uint32_t& hi) {
+  uint32_t mn = UINT32_MAX, mx = 0;
+  for (uint32_t i = 0; i < count; ++i) {
+    uint32_t v = indices[i];
+    if constexpr (Swap == 1) v = __builtin_bswap16(uint16_t(v));
+    if constexpr (Swap == 2) v = __builtin_bswap32(v);
+    if constexpr (Swap == 3) v = (v >> 16) | (v << 16);
+    if (reset_enabled && v == reset) continue;
+    v &= xenos::kVertexIndexMask;
+    mn = std::min(mn, v);
+    mx = std::max(mx, v);
+  }
+  lo = mn;
+  hi = mx;
+}
+}  // namespace
+
+// The range of vertex indices a draw passes to the vertex shader (after VGT_INDX_OFFSET and the min/max clamp), from
+// the guest index buffer, which is always current in guest memory. False if unknown (then the whole vertex buffer is
+// requested): tessellation, an unusual swap mode, or an offset that wraps the 24-bit index.
+bool D3D12CommandProcessor::GetDrawVertexIndexRange(const PrimitiveProcessor::ProcessingResult& result,
+                                                    uint32_t& lo, uint32_t& hi) {
+  const RegisterFile& regs = *register_file_;
+  if (result.IsTessellated() || !result.guest_draw_vertex_count) return false;
+  const auto initiator = regs.Get<reg::VGT_DRAW_INITIATOR>();
+  uint32_t mn, mx;
+  if (initiator.source_select == xenos::SourceSelect::kAutoIndex) {
+    mn = 0;
+    mx = result.guest_draw_vertex_count - 1;
+  } else if (initiator.source_select == xenos::SourceSelect::kDMA) {
+    const bool is16 = initiator.index_size == xenos::IndexFormat::kInt16;
+    const uint32_t size_log2 = is16 ? 1 : 2;
+    const uint32_t base = regs[XE_GPU_REG_VGT_DMA_BASE] & ~uint32_t((1 << size_log2) - 1);
+    const uint32_t count = result.guest_draw_vertex_count;
+    if (base >= SharedMemory::kBufferSize || (SharedMemory::kBufferSize - base) >> size_log2 < count) return false;
+    const void* data = memory_->TranslatePhysical(base);
+    const xenos::Endian endian = regs.Get<reg::VGT_DMA_SIZE>().swap_mode;
+    const bool reset_enabled = regs.Get<reg::PA_SU_SC_MODE_CNTL>().multi_prim_ib_ena;
+    uint32_t reset = regs.Get<reg::VGT_MULTI_PRIM_IB_RESET_INDX>().reset_indx;
+    if (is16) {
+      reset &= 0xFFFF;
+      const auto* p = static_cast<const uint16_t*>(data);
+      if (endian == xenos::Endian::kNone) {
+        ScanIndexRange<uint16_t, 0>(p, count, reset_enabled, reset, mn, mx);
+      } else if (endian == xenos::Endian::k8in16) {
+        ScanIndexRange<uint16_t, 1>(p, count, reset_enabled, reset, mn, mx);
+      } else {
+        return false;
+      }
+    } else {
+      const auto* p = static_cast<const uint32_t*>(data);
+      if (endian == xenos::Endian::kNone) {
+        ScanIndexRange<uint32_t, 0>(p, count, reset_enabled, reset, mn, mx);
+      } else if (endian == xenos::Endian::k8in32) {
+        ScanIndexRange<uint32_t, 2>(p, count, reset_enabled, reset, mn, mx);
+      } else if (endian == xenos::Endian::k16in32) {
+        ScanIndexRange<uint32_t, 3>(p, count, reset_enabled, reset, mn, mx);
+      } else {
+        return false;
+      }
+    }
+    if (mn > mx) return false;  // only reset indices
+  } else {
+    return false;
+  }
+  // VGT_INDX_OFFSET, then the clamp, as the translated vertex shader applies them.
+  const uint32_t offset = regs.Get<reg::VGT_INDX_OFFSET>().indx_offset & xenos::kVertexIndexMask;
+  if (uint64_t(mx) + offset > xenos::kVertexIndexMask) return false;
+  mn += offset;
+  mx += offset;
+  const uint32_t clamp_lo = regs.Get<reg::VGT_MIN_VTX_INDX>().min_indx;
+  const uint32_t clamp_hi = regs.Get<reg::VGT_MAX_VTX_INDX>().max_indx;
+  lo = std::clamp(mn, clamp_lo, std::max(clamp_lo, clamp_hi));
+  hi = std::clamp(mx, clamp_lo, std::max(clamp_lo, clamp_hi));
+  return true;
+}
+
 void D3D12CommandProcessor::OnGammaRamp256EntryTableValueWritten() {
   gamma_ramp_256_entry_table_up_to_date_ = false;
 }
@@ -1939,6 +2029,12 @@ void D3D12CommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbu
         REXGPU_INFO("[pipeline-wait] 10 s: waited {:.0f} ms for pipelines being created, {} draws skipped",
                     g_pipeline_wait_total_ms, g_pipeline_skipped_draws);
       }
+      if (g_vertex_window_draws) {
+        REXGPU_INFO("[vertex-window] 10 s: {} vertex buffer requests narrowed, {:.0f} MB not requested",
+                    g_vertex_window_draws, g_vertex_window_saved_bytes / 1048576.0);
+      }
+      g_vertex_window_draws = 0;
+      g_vertex_window_saved_bytes = 0;
       g_pipeline_wait_total_ms = 0;
       g_pipeline_skipped_draws = 0;
       window = now;
@@ -2546,6 +2642,8 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
   // Must not call anything that can change the descriptor heap from now on!
 
   // Ensure vertex buffers are resident.
+  bool draw_index_range_computed = false, draw_index_range_known = false;
+  uint32_t draw_index_min = 0, draw_index_max = 0;
   const Shader::ConstantRegisterMap& constant_map_vertex = vertex_shader->constant_register_map();
   for (uint32_t i = 0; i < rex::countof(constant_map_vertex.vertex_fetch_bitmap); ++i) {
     uint32_t vfetch_bits_remaining = constant_map_vertex.vertex_fetch_bitmap[i];
@@ -2581,6 +2679,54 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
         vertex_buffers_in_sync_[vfetch_index >> 6] |= vfetch_bit;
         continue;
       }
+      // Narrowed request: only the vertices this draw can fetch. With every fetch of this constant indexed by the
+      // unmodified vertex index (r0.x), the draw reads [lowest * stride, (highest + 1) * stride), the lowest and
+      // highest vertex index of the draw: scanned from the guest index buffer (BO1 leaves VGT_MIN/MAX_VTX_INDX at
+      // 0 / 0xFFFFFF). BO1 binds its >4 MB dynamic vertex buffer whole for every draw, and requesting all of it
+      // uploaded every page the CPU had touched anywhere in it since the previous draw (~19 GB per 10 s at 4 views).
+      // Not cached as resident (the next draw may use another window of the same buffer); the request's lock-free
+      // fast path keeps repeats cheap.
+      if (REXCVAR_GET(d3d12_vertex_upload_index_window) && (vfetch_constant.size << 2) > kVertexWindowMinBytes) {
+        uint32_t stride_bytes = 0;
+        bool by_vertex_index = !vertex_shader->uses_register_dynamic_addressing();
+        for (const Shader::VertexBinding& binding : vertex_shader->vertex_bindings()) {
+          if (binding.fetch_constant != vfetch_index) continue;
+          stride_bytes = std::max(stride_bytes, binding.stride_words << 2);
+          for (const auto& attribute : binding.attributes) {
+            const InstructionOperand& index = attribute.fetch_instr.operands[0];
+            if (index.storage_source != InstructionStorageSource::kRegister || index.storage_index != 0 ||
+                index.storage_addressing_mode != InstructionStorageAddressingMode::kAbsolute ||
+                index.components[0] != SwizzleSource::kX) {
+              by_vertex_index = false;
+            }
+          }
+        }
+        if (!draw_index_range_computed) {
+          draw_index_range_computed = true;
+          draw_index_range_known = GetDrawVertexIndexRange(primitive_processing_result, draw_index_min, draw_index_max);
+        }
+        const uint32_t min_index = draw_index_min;
+        const uint32_t max_index = draw_index_max;
+        const uint64_t buffer_bytes = uint64_t(vfetch_constant.size) << 2;
+        if (draw_index_range_known && by_vertex_index && stride_bytes && min_index <= max_index) {
+          // + one stride of slack for attributes placed past the nominal stride.
+          const uint64_t first = std::min<uint64_t>(uint64_t(min_index) * stride_bytes, buffer_bytes);
+          const uint64_t last = std::min<uint64_t>((uint64_t(max_index) + 2) * stride_bytes, buffer_bytes);
+          if (last - first < buffer_bytes) {
+            ++g_vertex_window_draws;
+            g_vertex_window_saved_bytes += buffer_bytes - (last - first);
+            if (last > first && !shared_memory_->RequestVertexRange((vfetch_constant.address << 2) + uint32_t(first),
+                                                                     uint32_t(last - first))) {
+              REXGPU_ERROR("Failed to request vertex window at 0x{:08X} + {} (size {}) in the shared memory",
+                           vfetch_constant.address << 2, first, last - first);
+              return false;
+            }
+            state.address = UINT32_MAX;
+            state.size = UINT32_MAX;
+            continue;
+          }
+        }
+      }
       if (!shared_memory_->RequestVertexRange(vfetch_constant.address << 2, vfetch_constant.size << 2)) {
         REXGPU_ERROR(
             "Failed to request vertex buffer at 0x{:08X} (size {}) in the "
@@ -2615,6 +2761,35 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
     }
   }
   if (memexport_used && memexport_ranges_.empty()) {
+    {
+      // [memexport-full]: draws whose export destination is unknown, so all of shared memory is requested (every
+      // stale page uploaded). Diagnostics, every 10 s, and the first case's stream constant.
+      static uint64_t full = 0;
+      static auto window = std::chrono::steady_clock::now();
+      static bool described = false;
+      ++full;
+      if (!described) {
+        described = true;
+        const Shader* s = memexport_used_vertex ? vertex_shader : pixel_shader;
+        const uint32_t base_const = memexport_used_vertex ? regs.Get<reg::SQ_VS_CONST>().base
+                                                          : regs.Get<reg::SQ_PS_CONST>().base;
+        REXGPU_INFO("[memexport-full] first: {} shader {:016X}, eM written {}, {} stream constant(s)",
+                    memexport_used_vertex ? "vertex" : "pixel", s->ucode_data_hash(), s->memexport_eM_written(),
+                    s->memexport_stream_constants().size());
+        for (uint32_t c : s->memexport_stream_constants()) {
+          auto st = regs.GetMemExportStream(base_const + c);
+          REXGPU_INFO("[memexport-full]   c{}: base {:08X} count {} format {} checks {:X}/{:X}/{:X}", c,
+                      uint32_t(st.base_address) << 2, uint32_t(st.index_count), uint32_t(st.format),
+                      uint32_t(st.const_0x1), uint32_t(st.const_0x4b0), uint32_t(st.const_0x96));
+        }
+      }
+      const auto now = std::chrono::steady_clock::now();
+      if (now - window >= std::chrono::seconds(10)) {
+        REXGPU_INFO("[memexport-full] 10 s: {} draws requested all of shared memory", full);
+        full = 0;
+        window = now;
+      }
+    }
     if (!shared_memory_->RequestRange(0, SharedMemory::kBufferSize)) {
       REXGPU_ERROR(
           "Failed to request full shared memory residency for unresolved "

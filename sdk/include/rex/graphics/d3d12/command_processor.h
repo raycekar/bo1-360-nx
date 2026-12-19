@@ -420,6 +420,8 @@ class D3D12CommandProcessor : public CommandProcessor {
   void WriteGuestOcclusionResult(xenos::xe_gpu_depth_sample_counts* sample_counts,
                                  uint64_t samples);
   void InvalidateAllVertexBufferResidency();
+  // Lowest and highest vertex index the current draw passes to the vertex shader (false = unknown).
+  bool GetDrawVertexIndexRange(const PrimitiveProcessor::ProcessingResult& result, uint32_t& lo, uint32_t& hi);
   void InvalidateVertexBufferResidency(uint32_t vfetch_index);
   void InvalidateVertexBufferResidencyRange(uint32_t first_vfetch, uint32_t last_vfetch);
 

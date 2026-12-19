@@ -44,6 +44,20 @@ Vertex upload, from LucioXerus/rexglue-sdk 6489f23 (2026-12-18):
   It moves only ~35 MB/s; the normal path still re-uploads ~1.8 GB/s in ~31,600 uploads/s, mostly the game's dynamic
   vertex buffer (bound whole, over 256 KB). That is the remaining 4P cost.
 
+4-player GPU thread, 2026-12-18 (`log_host_profile`, now with real CPU time per thread from GetThreadTimes; the GPU
+command processor is guest thread t3 in the profile, ~90 % busy, the limit; the five job workers spin at ~95 %):
+- Type-0 packets of consecutive registers go through `WriteRegisterRangeFromRing` (shader constants copied at once)
+  instead of one `WriteRegister` per register; `RequestRanges` reuses its vector and skips the global lock when all
+  pages are valid. 43 -> 51 fps.
+- `d3d12_vertex_upload_index_window` (default true): BO1 binds its >4 MB dynamic vertex buffer whole for every draw
+  and leaves VGT_MIN/MAX_VTX_INDX at 0 / 0xFFFFFF, so each draw uploaded every page the CPU had touched anywhere in
+  it (~19 GB per 10 s, one MB at 0x0D0xxxxx alone ~10 GB). Now buffers over 64 KB are requested only between the
+  draw's lowest and highest vertex index, scanned from the guest index buffer (when every fetch of the buffer is
+  indexed by r0.x). Uploads 19-22 -> ~6.5 GB per 10 s. 4P Kino with players alive (bo1zm_god): 55-56 -> 59-60 fps
+  (the 60 fps limiter); models checked in a screenshot of all four views.
+- Diagnostics: `[upload]` top MB regions, `[upload-req]` uploads by request size, `[vertex-window]`,
+  `[memexport-full]` (draws that request all of shared memory; none in Kino).
+
 Frame pacing (approach from LucioXerus/bo1-recomp, MIT). The `[frames]` log line (`log_frame_stats`) now also gives
 the spread (standard deviation) of frame times and the frames more than 2 ms off 16.7 ms. Kino solo, 60 s each,
 2026-12-18: console 0.80-1.41 ms spread, up to 54 uneven frames per 10 s; port 0.46-0.59 ms (one window 0.88), 2-4

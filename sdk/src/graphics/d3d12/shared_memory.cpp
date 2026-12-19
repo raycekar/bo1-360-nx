@@ -11,6 +11,8 @@
 
 #include <chrono>
 #include <algorithm>
+#include <array>
+#include <string>
 #include <cstring>
 #include <rex/graphics/d3d12/create_stats.h>
 #include <utility>
@@ -348,15 +350,25 @@ bool D3D12SharedMemory::UploadRanges(
   {
     // [upload]: guest memory re-uploaded to the GPU per 10 s (CPU-written vertex/texture data).
     static uint64_t bytes = 0, ranges = 0, calls = 0;
+    static std::array<uint64_t, 512> per_mb{};  // bytes uploaded per MB of guest physical memory
     static auto window = std::chrono::steady_clock::now();
     ++calls;
     for (auto& r : upload_page_ranges) {
       ++ranges;
       bytes += uint64_t(r.second) << page_size_log2();
+      per_mb[((r.first << page_size_log2()) >> 20) & 511] += uint64_t(r.second) << page_size_log2();
     }
     const auto now = std::chrono::steady_clock::now();
     if (now - window >= std::chrono::seconds(10)) {
-      REXGPU_INFO("[upload] 10 s: {} calls, {} ranges, {:.1f} MB", calls, ranges, bytes / 1048576.0);
+      std::string top;
+      for (int k = 0; k < 6; ++k) {
+        auto it = std::max_element(per_mb.begin(), per_mb.end());
+        if (!*it) break;
+        top += fmt::format(" {:03X}xxxxx {:.0f} MB", uint32_t(it - per_mb.begin()) << 0, *it / 1048576.0);
+        *it = 0;
+      }
+      per_mb.fill(0);
+      REXGPU_INFO("[upload] 10 s: {} calls, {} ranges, {:.1f} MB; top MB:{}", calls, ranges, bytes / 1048576.0, top);
       bytes = ranges = calls = 0;
       window = now;
     }

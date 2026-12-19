@@ -21,6 +21,8 @@
 #include <rex/math.h>
 #include <rex/memory.h>
 #include <rex/cvar.h>
+#include <rex/logging.h>
+#include <chrono>
 
 REXCVAR_DEFINE_INT32(shared_memory_invalidation_pages, 64, "GPU",
                      "Pages (4 KB) marked stale around a CPU write to GPU-used memory: 64 = 256 KB (Xenia's "
@@ -507,6 +509,29 @@ bool SharedMemory::RequestRanges(const std::pair<uint32_t, uint32_t>* ranges, si
 
   if (upload_ranges_.empty()) {
     return true;
+  }
+
+  {
+    // [upload-req]: uploaded bytes by the size of the request that caused them (diagnostics, every 10 s).
+    static uint64_t by_size[5] = {};  // <=64 KB, <=256 KB, <=1 MB, <=4 MB, more
+    static uint64_t requests[5] = {};
+    static auto window = std::chrono::steady_clock::now();
+    uint64_t requested = 0, uploaded = 0;
+    for (auto& r : merged_ranges) requested += r.second;
+    for (auto& r : upload_ranges_) uploaded += uint64_t(r.second) << page_size_log2_;
+    const int k = requested <= 65536 ? 0 : requested <= 262144 ? 1 : requested <= 1048576 ? 2 : requested <= 4194304 ? 3 : 4;
+    by_size[k] += uploaded;
+    ++requests[k];
+    const auto now = std::chrono::steady_clock::now();
+    if (now - window >= std::chrono::seconds(10)) {
+      REXGPU_INFO("[upload-req] 10 s by request size (uploads, MB): <=64K {} {:.0f}, <=256K {} {:.0f}, <=1M {} {:.0f}, "
+                  "<=4M {} {:.0f}, more {} {:.0f}",
+                  requests[0], by_size[0] / 1048576.0, requests[1], by_size[1] / 1048576.0, requests[2],
+                  by_size[2] / 1048576.0, requests[3], by_size[3] / 1048576.0, requests[4], by_size[4] / 1048576.0);
+      std::fill(std::begin(by_size), std::end(by_size), 0);
+      std::fill(std::begin(requests), std::end(requests), 0);
+      window = now;
+    }
   }
 
   return UploadRanges(upload_ranges_);
