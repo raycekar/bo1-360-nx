@@ -1925,8 +1925,10 @@ void D3D12CommandProcessor::OnGammaRampPWLValueWritten() {
 void D3D12CommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbuffer_width,
                                       uint32_t frontbuffer_height) {
   SCOPE_profile_cpu_f("gpu");
-  vertex_buffers_in_sync_[0] = 0;
-  vertex_buffers_in_sync_[1] = 0;
+  // Every vertex buffer is requested again next frame, also one at the same address and size: the CPU may have
+  // rewritten its data (clearing only the in-sync bits kept it "resident", so rewritten vertices were not uploaded
+  // again). Like Xenia; fix from LucioXerus/rexglue-sdk 6489f23.
+  InvalidateAllVertexBufferResidency();
   {
     // New frame: a new pipeline-wait budget. [pipeline-wait] every 10 s when something waited or was skipped.
     g_pipeline_wait_ms = 0;
@@ -2306,6 +2308,8 @@ void D3D12CommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbu
 }
 
 void D3D12CommandProcessor::OnPrimaryBufferEnd() {
+  // The guest has handed over a new command buffer: memory it rewrites from now on is for later commands.
+  shared_memory_->StartStreamingCopies();
   if (REXCVAR_GET(d3d12_submit_on_primary_buffer_end) && submission_open_ &&
       CanEndSubmissionImmediately()) {
     EndSubmission(false);
@@ -2577,7 +2581,7 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
         vertex_buffers_in_sync_[vfetch_index >> 6] |= vfetch_bit;
         continue;
       }
-      if (!shared_memory_->RequestRange(vfetch_constant.address << 2, vfetch_constant.size << 2)) {
+      if (!shared_memory_->RequestVertexRange(vfetch_constant.address << 2, vfetch_constant.size << 2)) {
         REXGPU_ERROR(
             "Failed to request vertex buffer at 0x{:08X} (size {}) in the "
             "shared memory",
@@ -3403,6 +3407,8 @@ bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
 
     render_target_cache_->BeginSubmission();
 
+    shared_memory_->StartStreamingCopies();
+
     primitive_processor_->BeginSubmission();
 
     texture_cache_->BeginSubmission(submission_current_);
@@ -3445,6 +3451,8 @@ bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
     primitive_processor_->BeginFrame();
 
     texture_cache_->BeginFrame();
+
+    shared_memory_->SetStreamingFrame(frame_current_);
   }
 
   return true;

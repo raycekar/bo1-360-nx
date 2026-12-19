@@ -10,8 +10,10 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -79,6 +81,17 @@ class SharedMemory {
   bool RequestRanges(const std::pair<uint32_t, uint32_t>* ranges, size_t count);
   bool RequestRange(uint32_t start, uint32_t length);
 
+  // RequestRange for the vertices of a draw. Small vertex buffers in pages the CPU rewrites every frame ("hot") are
+  // streamed: the requested bytes are copied from guest memory for the draw, without making the pages valid and
+  // write-protecting them again (a VirtualProtect per upload, then an access violation in the game thread on its next
+  // write). Vertex data only: the texture cache relies on the protection to see changes.
+  // From LucioXerus/rexglue-sdk (bo1 branch, commit 6489f23, BSD-3-Clause), shared_memory_stream_hot_vertices.
+  bool RequestVertexRange(uint32_t start, uint32_t length);
+  // Streaming bookkeeping: the frame number at each frame start, and a reset of the ranges already copied whenever the
+  // guest hands over a new command buffer (later CPU writes are for later commands).
+  void SetStreamingFrame(uint64_t frame);
+  void StartStreamingCopies() { streamed_ranges_.clear(); }
+
   // Marks the range and, if not exact_range, potentially its surroundings
   // (to up to the first GPU-written page, as an access violation exception
   // count optimization) as modified by the CPU, also invalidating GPU-written
@@ -140,7 +153,19 @@ class SharedMemory {
   virtual bool UploadRanges(
       const std::vector<std::pair<uint32_t, uint32_t>>& upload_page_ranges) = 0;
 
+  // Copies a byte range from guest memory to the buffer, for streaming (false = not supported, use the normal path).
+  virtual bool UploadStreamedRange(uint32_t start, uint32_t length) { return false; }
+
  private:
+  // Hot-page streaming: per page, the last two frames in which a CPU write invalidated it (0 = never; written under
+  // the global lock by MemoryInvalidationCallback, read without it), the current frame, and the {start, length}
+  // already streamed since the last StartStreamingCopies.
+  std::vector<uint32_t> page_cpu_write_frame_;
+  std::vector<uint32_t> page_cpu_write_frame_previous_;
+  std::atomic<uint32_t> streaming_frame_{1};
+  std::unordered_set<uint64_t> streamed_ranges_;
+  bool IsStreamable(uint32_t start, uint32_t length) const;
+
   memory::Memory& memory_;
 
   // Log2 of invalidation granularity (the system page size, but the dependency

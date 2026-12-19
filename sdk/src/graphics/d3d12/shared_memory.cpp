@@ -10,6 +10,7 @@
  */
 
 #include <chrono>
+#include <algorithm>
 #include <cstring>
 #include <rex/graphics/d3d12/create_stats.h>
 #include <utility>
@@ -359,6 +360,41 @@ bool D3D12SharedMemory::UploadRanges(
       bytes = ranges = calls = 0;
       window = now;
     }
+  }
+  return true;
+}
+
+bool D3D12SharedMemory::UploadStreamedRange(uint32_t start, uint32_t length) {
+  CommitUAVWritesAndTransitionBuffer(D3D12_RESOURCE_STATE_COPY_DEST);
+  command_processor_.SubmitBarriers();
+  auto& command_list = command_processor_.GetDeferredCommandList();
+  static uint64_t bytes = 0, copies = 0;
+  while (length != 0) {
+    ID3D12Resource* upload_buffer;
+    size_t upload_buffer_offset, upload_buffer_size;
+    uint8_t* upload_buffer_mapping =
+        upload_buffer_pool_->RequestPartial(command_processor_.GetCurrentSubmission(), length, 16, &upload_buffer,
+                                            &upload_buffer_offset, &upload_buffer_size, nullptr);
+    if (upload_buffer_mapping == nullptr) {
+      REXGPU_ERROR("Shared memory: Failed to get an upload buffer for streamed vertices");
+      return false;
+    }
+    // The pool rounds the size up to the alignment: copy only the requested bytes. Copied now (see UploadRanges).
+    const uint32_t copy_size = uint32_t(std::min(upload_buffer_size, size_t(length)));
+    std::memcpy(upload_buffer_mapping, memory().TranslatePhysical(start), copy_size);
+    command_list.D3DCopyBufferRegion(buffer_, start, upload_buffer, UINT64(upload_buffer_offset), UINT64(copy_size));
+    bytes += copy_size;
+    ++copies;
+    start += copy_size;
+    length -= copy_size;
+  }
+  // [stream]: hot vertex data copied per draw instead of re-protected pages, per 10 s.
+  static auto window = std::chrono::steady_clock::now();
+  const auto now = std::chrono::steady_clock::now();
+  if (now - window >= std::chrono::seconds(10)) {
+    REXGPU_INFO("[stream] 10 s: {} copies, {:.1f} MB", copies, bytes / 1048576.0);
+    bytes = copies = 0;
+    window = now;
   }
   return true;
 }

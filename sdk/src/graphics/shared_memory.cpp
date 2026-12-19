@@ -26,8 +26,22 @@ REXCVAR_DEFINE_INT32(shared_memory_invalidation_pages, 64, "GPU",
                      "Pages (4 KB) marked stale around a CPU write to GPU-used memory: 64 = 256 KB (Xenia's "
                      "default, fewer write faults), lower = less re-uploading. Power of two, 1-64.")
     .range(1, 64);
+REXCVAR_DEFINE_BOOL(shared_memory_stream_hot_vertices, true, "GPU",
+                    "Copy small vertex buffers in pages the CPU rewrites every frame straight from guest memory for "
+                    "each draw, instead of write-protecting the pages again after every upload");
 
 namespace rex::graphics {
+
+namespace {
+// Hot-page streaming (RequestVertexRange). Requests up to this size only: a larger one is a whole dynamic buffer the
+// title draws parts of, where copying every byte costs more than the pages it rewrote.
+constexpr uint32_t kMaxStreamedRequest = 256 * 1024;
+// A page is hot when the CPU rewrote it in two frames at most this far apart...
+constexpr uint32_t kHotWriteInterval = 8;
+// ...and is streamed for this many frames after that. Streamed pages are not watched, so later writes go unseen:
+// afterwards they are uploaded and watched once more to check they are still rewritten (every two seconds).
+constexpr uint32_t kStreamingFrames = 120;
+}  // namespace
 
 SharedMemory::SharedMemory(memory::Memory& memory) : memory_(memory) {
   page_size_log2_ = rex::log2_ceil(uint32_t(rex::memory::page_size()));
@@ -40,6 +54,8 @@ SharedMemory::~SharedMemory() {
 void SharedMemory::InitializeCommon() {
   num_system_page_flags_ = ((kBufferSize >> page_size_log2_) + 63) / 64;
   system_page_flags_valid_.assign(num_system_page_flags_, 0);
+  page_cpu_write_frame_.assign(size_t(num_system_page_flags_) << 6, 0);
+  page_cpu_write_frame_previous_.assign(size_t(num_system_page_flags_) << 6, 0);
   system_page_flags_valid_and_gpu_written_.assign(num_system_page_flags_, 0);
 
   memory_invalidation_callback_handle_ =
@@ -480,6 +496,45 @@ bool SharedMemory::RequestRange(uint32_t start, uint32_t length) {
   return RequestRanges(&range, 1);
 }
 
+void SharedMemory::SetStreamingFrame(uint64_t frame) {
+  // Frame numbers start at 1; 0 means "never written".
+  streaming_frame_.store(uint32_t(frame) ? uint32_t(frame) : 1, std::memory_order_relaxed);
+}
+
+bool SharedMemory::IsStreamable(uint32_t start, uint32_t length) const {
+  if (!length || length > kMaxStreamedRequest || start >= kBufferSize || kBufferSize - start < length ||
+      page_cpu_write_frame_.empty() || !REXCVAR_GET(shared_memory_stream_hot_vertices)) {
+    return false;
+  }
+  const uint32_t frame = streaming_frame_.load(std::memory_order_relaxed);
+  const uint32_t page_first = start >> page_size_log2_;
+  const uint32_t page_last = (start + length - 1) >> page_size_log2_;
+  for (uint32_t page = page_first; page <= page_last; ++page) {
+    // Every page must be invalid: a valid one holds data the normal path keeps current, or data the GPU wrote, which a
+    // copy from guest memory would overwrite.
+    const uint64_t valid =
+        std::atomic_ref<uint64_t>(const_cast<uint64_t&>(system_page_flags_valid_[page >> 6]))
+            .load(std::memory_order_acquire);
+    if (valid & (uint64_t(1) << (page & 63))) return false;
+    const uint32_t last =
+        std::atomic_ref<uint32_t>(const_cast<uint32_t&>(page_cpu_write_frame_[page])).load(std::memory_order_relaxed);
+    const uint32_t previous = std::atomic_ref<uint32_t>(const_cast<uint32_t&>(page_cpu_write_frame_previous_[page]))
+                                  .load(std::memory_order_relaxed);
+    if (!last || !previous || last - previous > kHotWriteInterval || frame - last > kStreamingFrames) return false;
+  }
+  return true;
+}
+
+bool SharedMemory::RequestVertexRange(uint32_t start, uint32_t length) {
+  if (!IsStreamable(start, length)) return RequestRange(start, length);
+  // Already copied for the commands handed over so far: unchanged since.
+  if (!streamed_ranges_.insert(uint64_t(start) << 32 | length).second) return true;
+  if (!EnsureHostGpuMemoryAllocated(start, length)) return false;
+  if (UploadStreamedRange(start, length)) return true;
+  streamed_ranges_.erase(uint64_t(start) << 32 | length);
+  return RequestRange(start, length);
+}
+
 std::pair<uint32_t, uint32_t> SharedMemory::MemoryInvalidationCallbackThunk(
     void* context_ptr, uint32_t physical_address_start, uint32_t length, bool exact_range) {
   return reinterpret_cast<SharedMemory*>(context_ptr)
@@ -530,6 +585,20 @@ std::pair<uint32_t, uint32_t> SharedMemory::MemoryInvalidationCallback(
     if (width < 64) {
       page_first = std::max(page_first, original_first & ~(width - 1));
       page_last = std::min(page_last, (original_last & ~(width - 1)) + (width - 1));
+    }
+  }
+
+  // Hot-page tracking for streaming: the whole invalidated block (later writes to it raise no further notification
+  // until its pages are watched again).
+  if (!page_cpu_write_frame_.empty()) {
+    const uint32_t frame = streaming_frame_.load(std::memory_order_relaxed);
+    for (uint32_t page = page_first; page <= page_last; ++page) {
+      std::atomic_ref<uint32_t> last(page_cpu_write_frame_[page]);
+      const uint32_t last_frame = last.load(std::memory_order_relaxed);
+      if (last_frame != frame) {
+        std::atomic_ref<uint32_t>(page_cpu_write_frame_previous_[page]).store(last_frame, std::memory_order_relaxed);
+        last.store(frame, std::memory_order_relaxed);
+      }
     }
   }
 
