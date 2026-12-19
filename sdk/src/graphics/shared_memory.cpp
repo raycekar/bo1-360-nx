@@ -366,8 +366,9 @@ bool SharedMemory::RequestRanges(const std::pair<uint32_t, uint32_t>* ranges, si
   }
 
   // Some texture or buffer is empty, for example - safe to draw in this case.
-  std::vector<std::pair<uint32_t, uint32_t>> merged_ranges;
-  merged_ranges.reserve(count);
+  // Reused member (command processor thread only): a vector per call was ~3% of the GPU thread at 4 views.
+  std::vector<std::pair<uint32_t, uint32_t>>& merged_ranges = merged_ranges_;
+  merged_ranges.clear();
   for (size_t i = 0; i < count; ++i) {
     uint32_t start = ranges[i].first;
     uint32_t length = ranges[i].second;
@@ -410,6 +411,26 @@ bool SharedMemory::RequestRanges(const std::pair<uint32_t, uint32_t>* ranges, si
     if (!EnsureHostGpuMemoryAllocated(range.first, range.second)) {
       return false;
     }
+  }
+
+  // Fast path without the global lock: every requested page already valid (most requests). A page invalidated right
+  // after this check is the same race as one invalidated right after the locked check below.
+  {
+    bool all_valid = true;
+    for (const std::pair<uint32_t, uint32_t>& range : merged_ranges) {
+      const uint32_t page_first = range.first >> page_size_log2_;
+      const uint32_t page_last = (range.first + range.second - 1) >> page_size_log2_;
+      for (uint32_t i = page_first >> 6; all_valid && i <= (page_last >> 6); ++i) {
+        uint64_t need = UINT64_MAX;
+        if (i == (page_first >> 6)) need &= ~((uint64_t(1) << (page_first & 63)) - 1);
+        if (i == (page_last >> 6) && (page_last & 63) != 63) need &= (uint64_t(1) << ((page_last & 63) + 1)) - 1;
+        const uint64_t valid =
+            std::atomic_ref<uint64_t>(system_page_flags_valid_[i]).load(std::memory_order_acquire);
+        all_valid = (valid & need) == need;
+      }
+      if (!all_valid) break;
+    }
+    if (all_valid) return true;
   }
 
   upload_ranges_.clear();

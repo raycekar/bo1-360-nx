@@ -533,6 +533,14 @@ static std::atomic<double> g_last_hitch_ms{0.0};
 // its instruction pointer and, every 10 s, logs the 30 hottest (thread, function) pairs. Functions are named through
 // the PDB beside the exe (dbghelp), so recompiled code shows as sub_XXXXXXXX and runtime code by its C++ name. Unlike
 // the lr sampler this sees leaf functions and time in native code (memcpy, the GPU, locks).
+// log_host_profile_thread: an exact label ("t6"), or a prefix ending in '*' ("h*" = every host thread, whose ids
+// change from run to run).
+static bool ThreadLabelMatches(const std::string& label, const std::string& pattern) {
+  if (pattern.empty()) return false;
+  if (pattern.back() == '*') return label.compare(0, pattern.size() - 1, pattern, 0, pattern.size() - 1) == 0;
+  return label == pattern;
+}
+
 static void HostSamplerLoop() {
   HMODULE dbghelp = LoadLibraryA("dbghelp.dll");
   if (!dbghelp) return;
@@ -557,6 +565,7 @@ static void HostSamplerLoop() {
   std::unordered_map<uint64_t, std::string> names;  // rip -> function
   std::unordered_map<std::string, uint32_t> counts;  // "tX name" -> samples
   std::deque<std::pair<std::chrono::steady_clock::time_point, std::string>> recent;  // last 1.5 s, for hitches
+  std::unordered_map<uint32_t, uint64_t> cpu_at_window_start;  // host id -> kernel + user time (100 ns)
   auto listed = clock::now() - std::chrono::seconds(10);
   auto window = clock::now();
   uint32_t passes = 0;
@@ -606,7 +615,7 @@ static void HostSamplerLoop() {
     const std::string& only_thread = REXCVAR_GET(log_host_profile_thread);
     for (auto& [id, handle] : threads) {
       // Nothing that allocates or locks between suspend and resume (the thread may hold the heap lock).
-      const bool unwind = caller_depth && !only_thread.empty() && thread_labels[id] == only_thread;
+      const bool unwind = caller_depth && ThreadLabelMatches(thread_labels[id], only_thread);
       if (SuspendThread(handle) == DWORD(-1)) continue;
       context.ContextFlags = unwind ? CONTEXT_FULL : CONTEXT_CONTROL;
       const bool ok = GetThreadContext(handle, &context) != 0;
@@ -765,9 +774,28 @@ static void HostSamplerLoop() {
           line += fmt::format(" {} {:.0f}%", threads_busy[i].first, 100.0 * threads_busy[i].second / passes);
         }
         REXKRNL_INFO("[hprof] busy per thread:{}", line);
+        // Real CPU time per thread (GetThreadTimes) over the window: tells spinning from blocking, which the sampled
+        // instruction pointer alone cannot (a thread parked in ntdll looks the same either way).
+        std::vector<std::pair<uint64_t, std::string>> cpu;
+        for (auto& [id, handle] : threads) {
+          FILETIME c, e, k, u;
+          if (!GetThreadTimes(handle, &c, &e, &k, &u)) continue;
+          const uint64_t t = (uint64_t(k.dwHighDateTime) << 32 | k.dwLowDateTime) +
+                             (uint64_t(u.dwHighDateTime) << 32 | u.dwLowDateTime);
+          auto [it, fresh] = cpu_at_window_start.try_emplace(id, t);
+          if (!fresh && t > it->second) cpu.push_back({t - it->second, thread_labels[id]});
+          it->second = t;
+        }
+        std::sort(cpu.begin(), cpu.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        const double window_100ns = std::chrono::duration<double>(now - window).count() * 1e7;
+        line.clear();
+        for (size_t i = 0; i < cpu.size() && i < 14; ++i) {
+          line += fmt::format(" {} {:.0f}%", cpu[i].second, 100.0 * double(cpu[i].first) / window_100ns);
+        }
+        REXKRNL_INFO("[hprof] cpu per thread:{}", line);
       }
       if (const std::string only = REXCVAR_GET(log_host_profile_thread); !only.empty()) {
-        std::erase_if(top, [&](const auto& e) { return e.first.rfind(only + " ", 0) != 0; });
+        std::erase_if(top, [&](const auto& e) { return !ThreadLabelMatches(e.first.substr(0, e.first.find(' ')), only); });
       }
       const size_t n = std::min<size_t>(40, top.size());
       std::partial_sort(top.begin(), top.begin() + n, top.end(),
