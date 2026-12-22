@@ -9,6 +9,8 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <atomic>
+#include <bit>
 #include <algorithm>
 #include <cstdint>
 #include <utility>
@@ -689,14 +691,25 @@ TextureCache::Texture::~Texture() {
 void TextureCache::Texture::MakeUpToDateAndWatch(
     const std::unique_lock<std::recursive_mutex>& global_lock) {
   SharedMemory& shared_memory = texture_cache().shared_memory();
-  if (base_outdated_) {
+  // The CPU may have written the memory between its upload and this point. No watch was registered yet, so nothing
+  // else notices: the texture must stay outdated, or it keeps the old contents until the next write (BO1: models
+  // black for a whole match, their light is written once into a shared texture while they stand still).
+  const auto written_since_upload = [&](uint32_t page, uint32_t size) {
+    if (shared_memory.IsRangeValid(page << 12, size)) return false;
+    texture_cache().texture_became_outdated_.store(true, std::memory_order_release);
+    static std::atomic<uint32_t> count{0};
+    if (const uint32_t n = ++count; std::has_single_bit(n))
+      REXGPU_INFO("[tex-late-write] {} textures written during their upload (last: {:08X}, {} bytes)", n, page << 12, size);
+    return true;
+  };
+  if (base_outdated_ && !written_since_upload(key().base_page, GetGuestBaseSize())) {
     assert_not_zero(GetGuestBaseSize());
     base_outdated_ = false;
     base_watch_handle_ = shared_memory.WatchMemoryRange(
         key().base_page << 12, GetGuestBaseSize(), TextureCache::WatchCallback, this, nullptr, 0);
     outdated_mask_.fetch_and(~kOutdatedBitBase, std::memory_order_release);
   }
-  if (mips_outdated_) {
+  if (mips_outdated_ && !written_since_upload(key().mip_page, GetGuestMipsSize())) {
     assert_not_zero(GetGuestMipsSize());
     mips_outdated_ = false;
     mips_watch_handle_ = shared_memory.WatchMemoryRange(

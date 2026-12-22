@@ -72,6 +72,8 @@ class SharedMemory {
   WatchHandle WatchMemoryRange(uint32_t start, uint32_t length, WatchCallback callback,
                                void* callback_context, void* callback_data,
                                uint64_t callback_argument);
+  // Whether every page of the range is still in sync with guest memory (no write since it was uploaded).
+  bool IsRangeValid(uint32_t start, uint32_t length);
   // Unregisters previously registered watched memory range.
   void UnwatchMemoryRange(WatchHandle handle);
 

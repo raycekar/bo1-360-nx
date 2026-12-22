@@ -243,6 +243,20 @@ SharedMemory::WatchHandle SharedMemory::WatchMemoryRange(uint32_t start, uint32_
   return reinterpret_cast<WatchHandle>(range);
 }
 
+bool SharedMemory::IsRangeValid(uint32_t start, uint32_t length) {
+  if (!length || start >= kBufferSize) return true;
+  const uint32_t page_first = start >> page_size_log2_;
+  const uint32_t page_last = (start + std::min(length, kBufferSize - start) - 1) >> page_size_log2_;
+  auto global_lock = global_critical_region_.Acquire();
+  for (uint32_t i = page_first >> 6; i <= (page_last >> 6); ++i) {
+    uint64_t need = UINT64_MAX;
+    if (i == (page_first >> 6)) need &= ~((uint64_t(1) << (page_first & 63)) - 1);
+    if (i == (page_last >> 6) && (page_last & 63) != 63) need &= (uint64_t(1) << ((page_last & 63) + 1)) - 1;
+    if ((system_page_flags_valid_[i] & need) != need) return false;
+  }
+  return true;
+}
+
 void SharedMemory::UnwatchMemoryRange(WatchHandle handle) {
   auto global_lock = global_critical_region_.Acquire();
   UnlinkWatchRange(reinterpret_cast<WatchRange*>(handle));
