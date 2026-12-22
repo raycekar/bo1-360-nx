@@ -58,6 +58,12 @@ command processor is guest thread t3 in the profile, ~90 % busy, the limit; the 
 - Diagnostics: `[upload]` top MB regions, `[upload-req]` uploads by request size, `[vertex-window]`,
   `[memexport-full]` (draws that request all of shared memory; none in Kino).
 
+4-player by map, 2026-12-21 (`tools/win/tests/measure_4p_maps.ps1`, god mode, about a minute in, three 10 s windows):
+Kino 59-60, Nacht 60, Verruckt 59-60, Der Riese 59-60, Moon 58-60, Shangri-La 58-60, Five 55-58, Shi No Numa 52-53,
+Ascension 38-42, Call of the Dead 31-34 fps. No crashes; all four views drawn on every map. On Call of the Dead t3 is
+still ~90 % busy with no single hot spot (UpdateBindings 6 %, NtProtectVirtualMemory 5 %, IssueDraw 4 %, texture
+lookups, render-target transfers): it is the same per-draw cost as Kino with about twice the work per frame.
+
 Frame pacing (approach from LucioXerus/bo1-recomp, MIT). The `[frames]` log line (`log_frame_stats`) now also gives
 the spread (standard deviation) of frame times and the frames more than 2 ms off 16.7 ms. Kino solo, 60 s each,
 2026-12-18: console 0.80-1.41 ms spread, up to 54 uneven frames per 10 s; port 0.46-0.59 ms (one window 0.88), 2-4
