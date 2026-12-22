@@ -3,9 +3,11 @@
 until com_introPlayed 1 60000 0 START
 wait 2000
 press 0 START
-wait 1200
+wait 1800
 press 0 DOWN
+wait 300
 press 0 DOWN
+wait 300
 press 0 A
 wait 1200
 press 0 DOWN

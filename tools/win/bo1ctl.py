@@ -6,6 +6,7 @@ CLI:
   py -I bo1ctl.py stick <pad> <L|R> <x> <y> <ms>          hold a stick (-1..1) for ms
   py -I bo1ctl.py trig <pad> <L|R> <ms>                   hold a trigger for ms
   py -I bo1ctl.py raw <command line...>                   send any line, print the answer
+  py -I bo1ctl.py raw cvar <name> [value]                 read or change a port setting while the game runs (Zombies)
   py -I bo1ctl.py run <script.txt>                        run a script of the lines above, one per line,
                                                           plus "wait <ms>" and "# comments"
   until <dvar> <text> <max ms> [<pad> <BUTTON>]           wait until the setting's value contains text (tapping the

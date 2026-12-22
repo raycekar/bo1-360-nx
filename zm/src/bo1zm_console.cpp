@@ -90,6 +90,15 @@ std::string DvarValueText(uint8_t* base, uint32_t dvar, uint32_t offset) {
 
 struct RegisterDvarPipe {
   RegisterDvarPipe() {
+    // cvar <name> [value]: read or change one of the port's own settings while the game runs (tests).
+    rex::input::script::RegisterCommand("cvar", [](const std::string& args) -> std::string {
+      const size_t space = args.find(' ');
+      const std::string name = args.substr(0, space);
+      if (!rex::cvar::GetFlagInfo(name)) return "error unknown setting " + name;
+      if (space != std::string::npos && !rex::cvar::SetFlagByName(name, args.substr(space + 1)))
+        return "error not changed: " + name;
+      return name + " = " + rex::cvar::GetFlagByName(name);
+    });
     rex::input::script::RegisterCommand("dvar", [](const std::string& name) -> std::string {
       std::lock_guard lock(g_dvar_mutex);
       auto it = g_dvars.find(Lower(name));
