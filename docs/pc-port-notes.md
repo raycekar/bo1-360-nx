@@ -28,13 +28,15 @@ RTX 3060 Laptop, Windows 11, 1280x720 windowed.
 | `readback_memexport` | false (app default) | CPU readback of shader memexport; on cost a GPU sync per draw |
 | `texture_cache_memory_limit_*` | 128 / 1024 / 2048 MB | Render-to-texture / soft / hard (app defaults) |
 | `d3d12_adapter` | -1 | -1 now prefers the high-performance GPU (hybrid laptops ran on the iGPU before) |
-| `net_lan_address`, `net_system_link_peers` | "" | Two copies on one PC: 127.0.0.1 / 127.0.0.2, each other as peers |
+| `net_lan_address`, `net_system_link_peers` | "" | Two copies on one PC: 127.0.0.3 / 127.0.0.2, each other as peers (never 127.0.0.1: it means "this console", and the host drops the joiner after 12 s) |
+| `bo1_online` | "" | "host" or a join code "XXXX-XXXX": System Link over the internet (docs/online-plan.md; not yet tested between two PCs) |
 | `kernel_poll_yield` | false | SwitchToThread after an empty zero-timeout wait (BO1 polls ~200,000 times/s) |
 | `d3d12_pipeline_wait_budget_ms` | 8 | Per frame, how long draws may wait for a pipeline still being built before being skipped (skipped draws = flickering models; cold cache on Kino: hundreds of skips per 10 s -> mostly 0) |
 | `d3d12_replay_thread` | true | Fill and submit D3D12 command lists on a second thread |
 | `shared_memory_invalidation_pages` | 64 | Pages marked stale around a CPU write to GPU-used memory (keep 64 for BO1) |
 | `bo1zm_frame_pacing` | port | port = precise 60 fps limiter at the start of Com_Frame, game `r_vsync` kept at 0; console = the game's own `r_vsync` (uneven under emulation) |
 | `bo1zm_target_fps` | 60 | Limiter rate (30-240) |
+| `d3d12_vertex_upload_index_window` | true | Upload only the vertex range a draw's indices use from large vertex buffers (4P Kino 55 -> 60 fps); false if models ever look wrong |
 | `shared_memory_stream_hot_vertices` | true | Vertex buffers up to 256 KB in pages the CPU rewrites every frame are copied per draw instead of re-protected (`[stream]` log line) |
 
 Vertex upload, from LucioXerus/rexglue-sdk 6489f23 (2026-12-18):

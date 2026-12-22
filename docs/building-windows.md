@@ -60,7 +60,8 @@ Pipe commands (`raw ...`):
 
 Test scripts in `tools\win\tests\`: `zm_solo_kino.txt` (launch to a Kino match), `zm_move_shoot.txt`, `zm_3p_kino.txt`,
 `zm_4p_kino.txt`, `zm_systemlink.txt`, `mp_split.txt`, and PowerShell drivers `measure_4p.ps1` (4-player frame
-rate), `zm_map_tour.ps1` (every Zombies map, god mode, 5 frames each), `zm_link_two.ps1` (two copies over System
-Link on one PC).
+rate on Kino), `measure_4p_maps.ps1` (4-player frame rate on any maps, intro movies skipped), `zm_map_tour.ps1`
+(every Zombies map, god mode, 5 frames each), `zm_link_two.ps1` (two copies over System Link on one PC, then a match)
+and `zm_link_big.ps1` (the same with several local players per copy; `-HoldS 240` stays in the lobby 4 minutes).
 
 The first start with a new user folder shows the safe-area / brightness wizard; the scripts expect it done.

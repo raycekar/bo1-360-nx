@@ -72,3 +72,12 @@ __pycache__/
 /sdk/out/
 /zm/codegen.log
 /mp/codegen.log
+*.pdb
+*.7z
+*.zip
+*.xma
+*.pkg
+console_id.txt
+user/
+user2/
+logs/

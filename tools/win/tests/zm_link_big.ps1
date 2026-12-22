@@ -1,21 +1,26 @@
 # Two copies of Zombies on this PC over System Link with several local players each (8-player experiment):
 # A (127.0.0.3, pipe bo1a) hosts with -PadsA local players, B (127.0.0.2, pipe bo1b, user2) joins with -PadsB.
-# Both get --bo1zm_max_clients=<MaxClients>. Screens: D:\Temp2\dev\out\big_*.png.
+# Both get --bo1zm_max_clients=<MaxClients>. Screens: <dev>\out\big_*.png.
+# -HoldS N: stay in the lobby N seconds (screens every 30 s) instead of starting the match.
 # Not 127.0.0.1: the SDK maps the loopback address to "this console" (XNetInAddrToXnAddr), so a joiner sent its
 # lobby keep-alives to itself and the host dropped it after party_clientTimeout (12 s).
-param([int]$PadsA = 4, [int]$PadsB = 1, [int]$MaxClients = 8, [string[]]$Extra = @(), [string[]]$HostCmd = @())
-$c = 'D:\Temp2\dev\tools\bo1ctl.py'
+param([int]$PadsA = 4, [int]$PadsB = 1, [int]$MaxClients = 8, [string[]]$Extra = @(), [string[]]$HostCmd = @(), [int]$HoldS = 0)
+$Win = Split-Path -Parent $PSScriptRoot                     # tools\win
+$Dev = (Resolve-Path (Join-Path $Win '..\..\..')).Path   # holds bo1-360-nx, tools, out
+$Game = Split-Path -Parent $Dev                          # game\, update\, user\, logs\
+$Out = Join-Path $Dev 'out'
+$c = (Join-Path $Win 'bo1ctl.py')
 $net = @('--net_system_link_peers=127.0.0.2,127.0.0.3') + $Extra
 if ($MaxClients -ne 4) { $net += "--bo1zm_max_clients=$MaxClients" }
-D:\Temp2\dev\run.ps1 zm -Pads $PadsA -Pipe bo1a -Extra (@('--net_lan_address=127.0.0.3') + $net)
-D:\Temp2\dev\run.ps1 zm -Pads $PadsB -Pipe bo1b -Keep -Extra (@('--net_lan_address=127.0.0.2', '--user_data_root=D:/Temp2/user2') + $net)
+& (Join-Path $Win 'run.ps1') zm -Pads $PadsA -Pipe bo1a -Extra (@('--net_lan_address=127.0.0.3') + $net)
+& (Join-Path $Win 'run.ps1') zm -Pads $PadsB -Pipe bo1b -Keep -Extra (@('--net_lan_address=127.0.0.2', "--user_data_root=$Game/user2") + $net)
 function Step($pipe, $line) { py -I $c --pipe $pipe $line.Split(' ') | Out-Null }
 function Shot($name) {
-  py -I $c --pipe bo1a raw shot "D:\Temp2\dev\out\big_${name}_a.png" | Out-Null
-  py -I $c --pipe bo1b raw shot "D:\Temp2\dev\out\big_${name}_b.png" | Out-Null
+  py -I $c --pipe bo1a raw shot "$Out\big_${name}_a.png" | Out-Null
+  py -I $c --pipe bo1b raw shot "$Out\big_${name}_b.png" | Out-Null
 }
-$ja = Start-Job { py -I $using:c --pipe bo1a run D:\Temp2\dev\tests\zm_systemlink.txt }
-$jb = Start-Job { py -I $using:c --pipe bo1b run D:\Temp2\dev\tests\zm_systemlink.txt }
+$ja = Start-Job { py -I $using:c --pipe bo1a run (Join-Path $using:PSScriptRoot 'zm_systemlink.txt') }
+$jb = Start-Job { py -I $using:c --pipe bo1b run (Join-Path $using:PSScriptRoot 'zm_systemlink.txt') }
 $ja, $jb | Wait-Job -Timeout 150 | Out-Null
 foreach ($p in 'bo1a', 'bo1b') { Step $p 'press 0 A'; Start-Sleep 2; Step $p 'press 0 A' }   # notice OK, System Link
 Start-Sleep 5
@@ -29,6 +34,7 @@ Shot list
 Step bo1b 'press 0 A'                                                                       # B: join the host
 Start-Sleep 5; Shot lobby5; Start-Sleep 5; Shot lobby10; Start-Sleep 10; Shot lobby20
 for ($i = 1; $i -lt $PadsB; ++$i) { Step bo1b "press $i A"; Start-Sleep 2 }                # B's other players join
+if ($HoldS -gt 0) { for ($k = 30; $k -le $HoldS; $k += 30) { Start-Sleep 30; Shot "hold$k" }; return }
 Start-Sleep 4
 Shot lobby
 Step bo1a 'press 0 UP'; Step bo1a 'press 0 A'                                               # A: Start Match
