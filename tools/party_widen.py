@@ -9,7 +9,7 @@ table in guest memory, and leaves every other address alone:
     party pointer, or from party + index * 232;
   - addi with such an immediate: member (or member field) pointers, which then point into the new table, so the
     accesses through them need no change.
-With bo1zm_party_slots = 4 (default) the table is not moved and BO1_PW() returns the address unchanged.
+With bo1zm_max_clients = 4 (default) the table is not moved and BO1_PW() returns the address unchanged.
 
 Usage: party_widen.py --gen zm/generated/default [--fix]   (idempotent; without --fix it only counts)
 """
@@ -79,6 +79,11 @@ extern "C" int32_t bo1zm_party_sort_disp;     // lobby order array, relative to 
 extern "C" uint32_t bo1zm_party_fold(uint8_t* base, uint32_t party, uint32_t off, int min_status, int mode, uint32_t acc);
 extern "C" void bo1zm_party_clear(uint8_t* base, uint32_t party, uint32_t off, int min_status, uint32_t mask);
 '''
+TABLE_MARK = '// party_tables'
+TABLE_PRELUDE = f'''{TABLE_MARK}: per-player tables moved (tools/party_widen.py, zm/src/bo1zm_party_widen.cpp)
+extern "C" int32_t bo1zm_party_shift[24];  // new address - old address of each table, 0 = not moved
+static inline int32_t bo1zm_party_ci(uint32_t a) {{ return bo1zm_party_shift[a - 0x82DAA268u < 0x8000u ? 1 : 0]; }}
+'''
 VALUE = {'S': 'bo1zm_party_slot_count', 'S-1': '(bo1zm_party_slot_count - 1)',
          'SCAN': '(bo1zm_party_slot_count > 4 ? 19 : 30)'}
 # Arrays of 4 ints on the stack: 64 bytes of room after each (enough for 18 slots). Function -> end of each array.
@@ -119,6 +124,18 @@ def patch_site(code, kind, asm):
         val = VALUE.get(kind) or f'(bo1zm_party_slot_count * {kind[2:]})'
         for a, b in ((f', {old}, xer)', f', {val}, xer)'), (f'.s64 = {old};', f'.s64 = {val};'), (f' + {old};', f' + {val};')):
             if a in code: return code.replace(a, b, 1)
+    elif kind[0] == 'T' and kind[1:].isdigit():  # address of a moved table: add its shift to the constant
+        n = re.search(r'-?\d+(?=\(r\d+\)$|$)', asm).group()
+        add = f'bo1zm_party_shift[{kind[1:]}]'
+        if asm.startswith('ori '):
+            new, k = re.subn(rf' = (\S+ \| {n});', rf' = (\1) + {add};', code, count=1)
+        else:
+            new, k = re.subn(rf' \+ {n}(?=[;),])', f' + {n} + {add}', code, count=1)
+        if k: return new
+    elif kind == 'CI':  # client info through the bgs pointer: client or server copy
+        n = re.search(r'\d+(?=\(r\d+\)$|$)', asm).group()
+        new, k = re.subn(rf'((?:ctx\.)?r\d+)\.(u32|s64) \+ {n}(?=[;),])', rf'\1.\2 + {n} + bo1zm_party_ci(\1.u32)', code, count=1)
+        if k: return new
     elif kind == 'SORT':
         if '-11128' in code: return code.replace('-11128', 'bo1zm_party_sort_disp', 1)
     elif kind in ('SESS', 'SESSIDX'):
@@ -130,7 +147,7 @@ def patch_site(code, kind, asm):
 
 
 def process_sites(text, sites, done):
-    if SITE_MARK in text: return text, 0
+    marked = SITE_MARK in text  # already patched once: only sites added since then are new
     out, n, cur, idx, pending = [], 0, None, -1, None
     for line in text.splitlines(keepends=True):
         s = line.strip()
@@ -147,8 +164,12 @@ def process_sites(text, sites, done):
                     done.add((cur, idx))
             else:
                 if pending:
-                    line = patch_site(line, *pending); pending = None; n += 1
-                if cur in FRAMES:
+                    if 'bo1zm_party_' not in line and not (pending[1].startswith('addic.') and 'xer.ca' in line):
+                        line = patch_site(line, *pending); n += 1
+                    # addic. comes as carry, then sum: the constant to change is in the second statement
+                    pending = None if 'bo1zm_party_' in line else pending
+                if cur in FRAMES and marked: done.add((cur, 'frame'))
+                elif cur in FRAMES:
                     cuts = FRAMES[cur]
                     grow = lambda x: int(x) + 64 * sum(int(x) >= c for c in cuts)
                     line = r1_re.sub(lambda k: k.group(1) + str(grow(k.group(2))), line)
@@ -157,9 +178,13 @@ def process_sites(text, sites, done):
         out.append(line)
         m = label_re.match(s)
         if m and cur and (cur, m.group(1)) in INJECT:
-            out += ['\t' + c + '\n' for c in INJECT[(cur, m.group(1))]]
-            done.add((cur, m.group(1))); n += 1
+            done.add((cur, m.group(1)))
+            if not marked: out += ['\t' + c + '\n' for c in INJECT[(cur, m.group(1))]]; n += 1
     if n == 0: return text, 0
+    if TABLE_MARK not in text and any('bo1zm_party_shift[' in x or 'bo1zm_party_ci(' in x for x in out):
+        i = next(i for i, line in enumerate(out) if include_re.match(line))
+        out.insert(i + 1, TABLE_PRELUDE)
+    if marked: return ''.join(out), n
     for i, line in enumerate(out):
         if include_re.match(line):
             out.insert(i + 1, SITE_PRELUDE); break
@@ -183,7 +208,7 @@ def main():
         nsites += k
         if new != text: results.append((f, new))
     want = set(sites) | set(INJECT) | {(f, 'frame') for f in FRAMES}
-    if nsites and done != want: raise SystemExit(f'party_widen: not found: {sorted(map(str, want - done))}')
+    if done != want: raise SystemExit(f'party_widen: not found: {sorted(map(str, want - done))}')
     if a.fix:
         for f, new in results: f.write_text(new, encoding='utf-8', newline='')
     print(f'party_widen: {nsites} limit sites')

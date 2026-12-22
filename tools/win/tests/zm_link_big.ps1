@@ -32,11 +32,17 @@ Step bo1b 'press 0 A'                                                           
 Start-Sleep 8
 Shot list
 Step bo1b 'press 0 A'                                                                       # B: join the host
-Start-Sleep 5; Shot lobby5; Start-Sleep 5; Shot lobby10; Start-Sleep 10; Shot lobby20
+Start-Sleep 5; Shot lobby5
 for ($i = 1; $i -lt $PadsB; ++$i) { Step bo1b "press $i A"; Start-Sleep 2 }                # B's other players join
 if ($HoldS -gt 0) { for ($k = 30; $k -le $HoldS; $k += 30) { Start-Sleep 30; Shot "hold$k" }; return }
 Start-Sleep 4
 Shot lobby
 Step bo1a 'press 0 UP'; Step bo1a 'press 0 A'                                               # A: Start Match
-Start-Sleep 75
+# Until both logs show an error, or 70 s (loading plus the start of round 1)
+$logs = Get-ChildItem (Join-Path $Game 'logs\bo1zm_*.log') | Sort-Object LastWriteTime | Select-Object -Last 2
+for ($k = 0; $k -lt 14; ++$k) {
+  Start-Sleep 5
+  if ($k -eq 6) { Shot match35 }
+  if (Select-String -Path $logs.FullName -Pattern 'Com_Error\]|\[CRASH\]|Unhandled guest' -Quiet) { Start-Sleep 2; break }
+}
 Shot match

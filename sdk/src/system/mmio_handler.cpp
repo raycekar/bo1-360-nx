@@ -20,7 +20,10 @@
 #include <rex/logging.h>
 #include <rex/memory.h>
 #include <rex/platform.h>
+#include <rex/runtime.h>
+#include <rex/system/crash_report.h>
 #include <rex/system/mmio_handler.h>
+#include <rex/system/thread_state.h>
 #include <rex/types.h>
 
 #if REX_PLATFORM_WIN32
@@ -399,6 +402,9 @@ static void LogCrashSite(arch::Exception* ex) {
       REXLOG_ERROR("  stack+0x{:03X}: {}+0x{:X}", i * 8, name, value - module_base);
       ++found;
     }
+  }
+  if (ThreadState* ts = ThreadState::Get(); ts && Runtime::instance()) {
+    LogGuestCrashState(*ts->context(), Runtime::instance()->virtual_membase());
   }
 #else
   (void)ex;

@@ -88,10 +88,19 @@ other PC exe from the same folder and ends this process. Launch data (party stat
 
 The SDK's XNetInAddrToXnAddr maps 127.0.0.1 (INADDR_LOOPBACK) to this console's own XNADDR. A host at 127.0.0.1 therefore looks like the joiner itself: the joiner sends its lobby keep-alives to its own address and the host removes it after `party_clientTimeout` (12 s; host check sub_823F3890, member last-heard at member + 96). Use 127.0.0.2 / 127.0.0.3 (tools/win/tests/zm_link_big.ps1). Two real PCs are not affected.
 
-## More than 4 players (findings)
+## More than 4 players (Zombies, experiment)
 
-- `com_maxclients` and `party_maxplayers` are registered 1..4; `bo1zm_max_clients` raises both (lobby shows 4/8).
-- The lobby (party) struct holds a fixed array of 4 members (232 bytes each at +4736); a 5th joiner gets slot 4, past the array, and is removed at once (add member sub_823F1B80 -> remove sub_823F0AE8; joiner: XBOXLIVE_CANTJOINSESSION). Growing it means moving the array and patching ~135 references to +4736 in 94 functions, ~119 index multiplies, the loops bounded by 4, and the lobby state packets (laid out for 4).
-- Not measured yet: the game server's client slots (registered 1..4) and entity numbering.
+`--bo1zm_max_clients=8` (4 to 18, default 4 = the game unchanged) on every console in the lobby. At most 4 of them can share one console.
 
-- 2026-12-21: bo1zm_party_slots (tools/party_widen.py + zm/src/bo1zm_party_widen.cpp) moves both lobby objects' member tables (0x83646EA0, 0x83649F38; +4736) to bigger guest tables. One copy runs fine with 8 slots (solo, 4 pads, System Link menu). Two copies with 4 + 1 players both crashed about a minute in (null read, guest thread 17, frame 0x8260E410, lr 0x824EA94C) before the 5th player joined: next to look at.`n
+How it works:
+
+- `com_maxclients` and `party_maxplayers` are registered 1..4; the setting raises both.
+- The Multiplayer build is the same engine with 18 players. Matching every Zombies function with its Multiplayer twin shows the limits: an immediate that is 4 in one and 18 in the other. `tools/party_sites.txt` lists them; `tools/party_widen.py` (run by `zm/codegen.sh`) rewrites them in the generated code, and stops if an instruction is not what the list says.
+- Tables with one entry per player are followed directly by other fields, so a 5th entry would overwrite those. They move to new guest memory (`zm/src/bo1zm_party_widen.cpp`, `kTables`): lobby members, session slots, client info (client and server), snapshot rings, message buffers, match statistics, score order.
+- Tables that Multiplayer reaches through code with no match in Zombies do not show up in the comparison. Those were found from crashes and by reading the functions that loop to `com_maxclients`.
+
+Known gaps:
+
+- The lobby text "N/8 PLAYERS" counts only the players on that console.
+- Left at 4: team grouping (823ED090, 823E87D0, 823EDCD8; Zombies has no teams), the vote list (823F63D0), session leave lists (82462C10, 82462F10, 82462DD0), statistics (8245D6B8, 8246F418).
+- 2026-12-21: two copies crashed once in the lobby (null read, frame 0x8260E410, lr 0x824EA94C). Not seen again, cause unknown.

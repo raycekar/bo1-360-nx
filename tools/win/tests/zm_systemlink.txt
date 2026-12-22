@@ -3,10 +3,14 @@ wait 45000
 press 0 START
 wait 3000
 press 0 DOWN
+wait 700
 press 0 DOWN
+wait 700
 press 0 A
 wait 3000
 press 0 DOWN
+wait 700
 press 0 DOWN
+wait 700
 press 0 A
 wait 5000

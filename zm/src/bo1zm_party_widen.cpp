@@ -24,6 +24,7 @@ extern "C" uint32_t bo1zm_party_window[5] = {0, 0, 0, 0, 0};
 extern "C" int32_t bo1zm_party_slot_count = 4;
 extern "C" int32_t bo1zm_party_session_shift = 0;
 extern "C" int32_t bo1zm_party_sort_disp = -11128;  // 0x8364D488, relative to 0x83650000
+extern "C" int32_t bo1zm_party_shift[24] = {};      // new - old address of the tables below
 
 namespace {
 uint32_t Load32(const uint8_t* p) { uint32_t v; std::memcpy(&v, p, 4); return __builtin_bswap32(v); }
@@ -92,6 +93,46 @@ constexpr uint32_t kParties[2] = {0x83646EA0u, 0x83649F38u};
 constexpr uint32_t kTableOffset = 4736, kMemberSize = 232, kGameSlots = 4;
 uint8_t* g_base = nullptr;
 
+// Other tables with one entry per player and room for 4 (numbers = T<n> in tools/party_sites.txt). Most follow each
+// other inside a bigger struct, so a 5th entry would overwrite the next field. Table 0 is not static, see below.
+struct Table { uint32_t address, stride; };
+constexpr uint32_t kSvs = 0x83585780, kSnapInfo = 0x83602700, kMatchInfo = 0x82BBD470;
+constexpr Table kTables[24] = {
+    {0, 1536},                  // 0: client info in the client's game state
+    {0x82DAA268 + 80, 1536},    // 1: client info, server
+    {kSvs + 24628, 4}, {kSvs + 24644, 4}, {kSvs + 24660, 4},  // 2-4: next snapshot entity / actor / client
+    {kSvs + 24680, 4}, {kSvs + 24696, 4}, {kSvs + 24712, 4},  // 5-7: their ring buffers
+    {kSvs + 69820, 4},                                        // 8
+    {kSnapInfo + 36, 4}, {kSnapInfo + 60, 4}, {kSnapInfo + 76, 4}, {kSnapInfo + 92, 4},  // 9-12: copies for the worker
+    {0x835C2608, 52}, {0x835C2700, 65536},                    // 13, 14: snapshot messages and their buffers
+    {0, 0},                                                   // 15: 13 relative to 14
+    {kMatchInfo + 880, 4}, {kMatchInfo + 896, 4}, {kMatchInfo + 912, 4}, {kMatchInfo + 928, 40},  // 16-19: match statistics
+    {0x82DC17CC, 4},            // 20: clients sorted by score
+    {0x832DB014, 4},            // 21
+    {0x827D9D78, 416},          // 22: player names on screen (4 local views x 104)
+    {0x832D01F8, 68},           // 23: bandwidth history
+};
+// Client game state: one block per local player, allocated for each map, pointer at kCgPointer. The moved client info
+// tables keep the same distance from each other, so one shift serves all of them.
+constexpr uint32_t kCgPointer = 0x836DBAAC, kCgSize = 845136, kCgClientInfo = 767616, kClientInfoSize = 1536;
+uint32_t g_client_info = 0;
+
+// A clear that covers a whole old table empties the new one.
+void ClearTables(const uint8_t* d, size_t n) {
+  auto covers = [&](uint32_t address, uint32_t size) { return d <= g_base + address && d + n >= g_base + address + size; };
+  for (int i = 1; i < 24; ++i) {
+    const Table& t = kTables[i];
+    if (t.address && covers(t.address, 4 * t.stride)) std::memset(g_base + uint32_t(t.address + bo1zm_party_shift[i]), 0, size_t(t.stride) * bo1zm_party_slot_count);
+  }
+  const uint32_t cg = Load32(g_base + kCgPointer);
+  if (!cg) return;
+  bo1zm_party_shift[0] = int32_t(g_client_info - (cg + kCgClientInfo));  // the game clears the block right after allocating it
+  for (uint32_t i = 0; i < 4; ++i) {
+    if (covers(cg + i * kCgSize + kCgClientInfo, 4 * kClientInfoSize))
+      std::memset(g_base + g_client_info + i * kCgSize, 0, size_t(kClientInfoSize) * bo1zm_party_slot_count);
+  }
+}
+
 // Host range [p, p + n) against old table t (the game's 4 slots): overlap as an offset range inside the table.
 bool Overlap(const uint8_t* p, size_t n, int t, uint32_t& lo, uint32_t& hi) {
   const uint8_t* table = g_base + bo1zm_party_window[t];
@@ -107,6 +148,7 @@ bool Overlap(const uint8_t* p, size_t n, int t, uint32_t& lo, uint32_t& hi) {
 void OnMemOp(rex::kernel::crt::MemOp op, void* dst, const void* src, size_t n) {
   auto* d = static_cast<uint8_t*>(dst);
   auto* s = static_cast<const uint8_t*>(src);
+  if (op == rex::kernel::crt::MemOp::kSet && g_client_info && d >= g_base && d < g_base + 0x100000000ull) ClearTables(d, n);
   for (int t = 0; t < 2; ++t) {
     uint8_t* moved = g_base + bo1zm_party_window[2 + t];
     uint32_t lo, hi;
@@ -154,6 +196,20 @@ void SetupPartyWiden() {
   bo1zm_party_sort_disp = int32_t(order - 0x83650000u);
   // Session slots: 4 x 16 bytes at +104, followed by 30 x 64 bytes of addresses of which at most 18 are used. The
   // slots move into the unused end of those (from entry 19.5), so they travel with the object when it is copied.
+  // Per-player tables: one block, each table on its own cache lines.
+  uint32_t total = 0, offset[24] = {};
+  for (int i = 1; i < 24; ++i) { offset[i] = total; total += (kTables[i].stride * slots + 127) & ~127u; }
+  const uint32_t block = memory->SystemHeapAlloc(total, 128);
+  const uint32_t client_info = memory->SystemHeapAlloc(3 * kCgSize + slots * kClientInfoSize, 128);
+  if (!block || !client_info) {
+    REXLOG_ERROR("bo1zm: player tables not moved (no guest memory)");
+    return;
+  }
+  std::memset(g_base + block, 0, total);
+  std::memset(g_base + client_info, 0, 3 * kCgSize + slots * kClientInfoSize);
+  for (int i = 1; i < 24; ++i) if (kTables[i].address) bo1zm_party_shift[i] = int32_t(block + offset[i] - kTables[i].address);
+  bo1zm_party_shift[15] = bo1zm_party_shift[13] - bo1zm_party_shift[14];
+  g_client_info = client_info;
   bo1zm_party_session_shift = 1312;
   bo1zm_party_slot_count = int32_t(slots);
   rex::kernel::crt::SetMemOpObserver(OnMemOp);  bo1zm_party_window[4] = size;  // last: turns the redirect on
