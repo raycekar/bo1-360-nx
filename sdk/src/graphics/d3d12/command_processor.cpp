@@ -33,6 +33,10 @@
 #include <rex/ui/d3d12/d3d12_presenter.h>
 #include <rex/ui/d3d12/d3d12_util.h>
 
+REXCVAR_DEFINE_BOOL(d3d12_split_after_upload, true, "GPU/D3D12",
+                    "Start a new command list when textures were uploaded between two draws with the same pipeline (without it, "
+                    "split-screen views 2-4 can stay on an old picture on NVIDIA)");
+
 REXCVAR_DEFINE_BOOL(d3d12_bindless, true, "GPU/D3D12", "Use bindless resources where available")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 
@@ -2575,6 +2579,26 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
       (pixel_shader != nullptr ? pixel_shader->GetUsedTextureMaskAfterTranslation() : 0);
   texture_cache_->RequestTextures(used_texture_mask);
 
+  // An external pipeline is bound now if textures were just loaded with a compute shader. When the previous draw in
+  // this command list used the same pipeline, the NVIDIA driver (seen with 621.47) can run this draw with bindless
+  // descriptor indices the pipeline was used with long ago, whatever the constant buffer has. In Black Ops, the
+  // quads that put split-screen views 2-4 on the screen, each with an upload before it, then show the blurred lobby
+  // background. Binding everything again doesn't help, a new command list does. About 4 splits per frame at 4 views.
+  if (bindless_resources_used_ && REXCVAR_GET(d3d12_split_after_upload) &&
+      current_external_pipeline_ != nullptr && last_drawn_guest_pipeline_ == pipeline_handle &&
+      !active_occlusion_query_.valid) {
+    if (!EndSubmission(false) || !BeginSubmission(true)) {
+      return false;
+    }
+    // Bind the render targets in the new list, and mark the textures as used by it.
+    if (!render_target_cache_->Update(is_rasterization_done, normalized_depth_control,
+                                      normalized_color_mask, *vertex_shader)) {
+      return false;
+    }
+    texture_cache_->RequestTextures(used_texture_mask);
+  }
+  last_drawn_guest_pipeline_ = pipeline_handle;
+
   // Bind the pipeline after configuring it and doing everything that may bind
   // other pipelines.
   if (current_guest_pipeline_ != pipeline_handle) {
@@ -3569,6 +3593,7 @@ bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
     viewport_cache_valid_ = false;
     current_guest_pipeline_ = nullptr;
     current_external_pipeline_ = nullptr;
+    last_drawn_guest_pipeline_ = nullptr;
     current_graphics_root_signature_ = nullptr;
     current_graphics_root_up_to_date_ = 0;
     if (bindless_resources_used_) {

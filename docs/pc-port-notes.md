@@ -38,6 +38,7 @@ RTX 3060 Laptop, Windows 11, 1280x720 windowed.
 | `bo1zm_target_fps` | 60 | Limiter rate (30-240) |
 | `bo1mp_frame_pacing`, `bo1mp_target_fps` | port, 60 | Multiplayer: the same limiter, run at every guest VdSwap (SDK `SetGuestSwapHook`); r_vsync kept at 0 through its dvar_t (pointer in the global 0x8449D48C, TU11) |
 | `texture_reload_late_writes` | true | Reload textures the CPU wrote during their upload; false = weapons and characters can stay black in split screen (no speed difference: 4P Multiplayer ~45 fps either way) |
+| `d3d12_split_after_upload` | true | New command list when a texture upload falls between two draws with the same shader; false = split-screen views 2-4 can stay on an old menu picture on NVIDIA (no measurable cost, 4P Kino 60 fps) |
 | `d3d12_texture_recycle_mb` | 512 | Released texture resources kept for new textures of the same size and format (BO1 streams textures through a fixed pool; 4P Multiplayer created ~500 textures/s). 0 = release at once |
 | `d3d12_vertex_upload_index_window` | true | Upload only the vertex range a draw's indices use from large vertex buffers (4P Kino 55 -> 60 fps); false if models ever look wrong |
 | `shared_memory_stream_hot_vertices` | true | Vertex buffers up to 256 KB in pages the CPU rewrites every frame are copied per draw instead of re-protected (`[stream]` log line) |

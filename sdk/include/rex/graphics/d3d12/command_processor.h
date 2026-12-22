@@ -711,6 +711,8 @@ class D3D12CommandProcessor : public CommandProcessor {
   // (current_guest_pipeline_ is nullptr in this case).
   void* current_guest_pipeline_;
   ID3D12PipelineState* current_external_pipeline_;
+  // Pipeline of the last guest draw in the current command list.
+  void* last_drawn_guest_pipeline_ = nullptr;
 
   // Currently bound graphics root signature.
   ID3D12RootSignature* current_graphics_root_signature_;
