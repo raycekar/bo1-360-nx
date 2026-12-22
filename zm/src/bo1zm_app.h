@@ -17,6 +17,10 @@
 #include "bo1_online.h"
 #include "bo1_paths.h"
 
+namespace bo1zm {
+void SetupPartyWiden();  // bo1zm_party_widen.cpp
+}
+
 class Bo1zmApp : public rex::ReXApp {
  public:
   using rex::ReXApp::ReXApp;
@@ -75,6 +79,7 @@ class Bo1zmApp : public rex::ReXApp {
   // Online co-op (bo1_online in the toml): start the connection, show the status window for a short time.
   void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override { imgui_drawer_for_online_ = drawer; }
   void OnPostSetup() override {
+    bo1zm::SetupPartyWiden();
     if (bo1::StartOnlineFromSettings()) bo1::ShowOnlineStatus(imgui_drawer_for_online_);
   }
   void OnShutdown() override { bo1::ShutdownOnline(); }

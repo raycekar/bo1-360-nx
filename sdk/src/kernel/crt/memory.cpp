@@ -7,26 +7,35 @@
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
  * @license     BSD 3-Clause License
  */
+#include <atomic>
 #include <cstring>
 
 #include <rex/hook.h>
+#include <rex/kernel/crt_observer.h>
 
 namespace rex::kernel::crt {
+
+static std::atomic<MemOpObserver> g_observer{nullptr};
+void SetMemOpObserver(MemOpObserver observer) { g_observer.store(observer, std::memory_order_release); }
+static inline void* Notify(MemOp op, void* dst, const void* src, size_t n) {
+  if (auto o = g_observer.load(std::memory_order_relaxed)) [[unlikely]] o(op, dst, src, n);
+  return dst;
+}
 
 // ---------------------------------------------------------------------------
 // Standard memory operations
 // ---------------------------------------------------------------------------
 
 static void* native_memcpy(void* dst, const void* src, size_t n) {
-  return std::memcpy(dst, src, n);
+  std::memcpy(dst, src, n); return Notify(MemOp::kCopy, dst, src, n);
 }
 
 static void* native_memmove(void* dst, const void* src, size_t n) {
-  return std::memmove(dst, src, n);
+  std::memmove(dst, src, n); return Notify(MemOp::kCopy, dst, src, n);
 }
 
 static void* native_memset(void* dst, int val, size_t n) {
-  return std::memset(dst, val, n);
+  std::memset(dst, val, n); return Notify(MemOp::kSet, dst, nullptr, n);
 }
 
 static void* native_memchr(const void* ptr, int val, size_t n) {
@@ -38,19 +47,19 @@ static void* native_memchr(const void* ptr, int val, size_t n) {
 // ---------------------------------------------------------------------------
 
 static void* native_XMemCpy(void* dst, const void* src, size_t n) {
-  return std::memcpy(dst, src, n);
+  std::memcpy(dst, src, n); return Notify(MemOp::kCopy, dst, src, n);
 }
 
 static void* native_XMemSet(void* dst, int val, size_t n) {
-  return std::memset(dst, val, n);
+  std::memset(dst, val, n); return Notify(MemOp::kSet, dst, nullptr, n);
 }
 
 static void* native_XMemSet128(void* dst, int val, size_t n) {
-  return std::memset(dst, val, n);
+  std::memset(dst, val, n); return Notify(MemOp::kSet, dst, nullptr, n);
 }
 
 static void* native_memset_vmx(void* dst, int val, size_t n) {
-  return std::memset(dst, val, n);
+  std::memset(dst, val, n); return Notify(MemOp::kSet, dst, nullptr, n);
 }
 
 // ---------------------------------------------------------------------------

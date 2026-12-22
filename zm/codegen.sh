@@ -10,5 +10,7 @@ tail -n 2 "$ZM/codegen.log"
 # Register-as-local fix-ups (needed only with speed.toml in the manifest's includes; harmless without):
 PY="${PYTHON:-$(cd "$(dirname "$0")/../.." && pwd)/.venv/bin/python}"
 "$PY" -I "$(dirname "$0")/../tools/setjmp_locals.py" --gen "$(dirname "$0")/generated/default" --fix | tail -n 1
+# More than 4 lobby members (bo1zm_party_slots): route the member table accesses through BO1_PW().
+"$PY" -I "$(dirname "$0")/../tools/party_widen.py" --gen "$(dirname "$0")/generated/default" --fix
 "$PY" -I "$(dirname "$0")/../tools/read_before_write.py" --gen "$(dirname "$0")/generated/default" --strict > /dev/null \
   || echo "read_before_write: new early register reads, run tools/read_before_write.py --gen zm/generated/default" >&2

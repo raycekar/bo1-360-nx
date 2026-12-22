@@ -24,6 +24,7 @@ set(BO1ZM_SOURCES
     src/bo1zm_menus.cpp
     src/bo1zm_framerate.cpp
     src/bo1zm_party_trace.cpp
+    src/bo1zm_party_widen.cpp
 )
 
 if(WIN32)
