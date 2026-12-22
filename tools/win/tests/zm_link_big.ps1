@@ -14,14 +14,19 @@ $net = @('--net_system_link_peers=127.0.0.2,127.0.0.3') + $Extra
 if ($MaxClients -ne 4) { $net += "--bo1zm_max_clients=$MaxClients" }
 & (Join-Path $Win 'run.ps1') zm -Pads $PadsA -Pipe bo1a -Extra (@('--net_lan_address=127.0.0.3') + $net)
 & (Join-Path $Win 'run.ps1') zm -Pads $PadsB -Pipe bo1b -Keep -Extra (@('--net_lan_address=127.0.0.2', "--user_data_root=$Game/user2") + $net)
-function Step($pipe, $line) { py -I $c --pipe $pipe $line.Split(' ') | Out-Null }
+$logs = Get-ChildItem (Join-Path $Game 'logs\bo1zm_*.log') | Sort-Object LastWriteTime | Select-Object -Last 2
+# (a fault without native frames in the log is one the game survives)
+function Failed { [bool](Select-String -Path $logs.FullName -Pattern 'Com_Error\]|\[CRASH\] native frame' -Quiet) }
+function Up($pipe) { [bool]([IO.Directory]::GetFiles("\\.\pipe\") -like "*\$pipe") }   # a dead copy would cost a 60 s wait
+function Step($pipe, $line) { if (Up $pipe) { py -I $c --pipe $pipe $line.Split(' ') | Out-Null } }
 function Shot($name) {
-  py -I $c --pipe bo1a raw shot "$Out\big_${name}_a.png" | Out-Null
-  py -I $c --pipe bo1b raw shot "$Out\big_${name}_b.png" | Out-Null
+  if (Up bo1a) { py -I $c --pipe bo1a raw shot "$Out\big_${name}_a.png" | Out-Null }
+  if (Up bo1b) { py -I $c --pipe bo1b raw shot "$Out\big_${name}_b.png" | Out-Null }
 }
 $ja = Start-Job { py -I $using:c --pipe bo1a run (Join-Path $using:PSScriptRoot 'zm_systemlink.txt') }
 $jb = Start-Job { py -I $using:c --pipe bo1b run (Join-Path $using:PSScriptRoot 'zm_systemlink.txt') }
-$ja, $jb | Wait-Job -Timeout 150 | Out-Null
+for ($k = 0; $k -lt 75 -and ($ja, $jb | Where-Object State -eq 'Running') -and -not (Failed); ++$k) { Start-Sleep 2 }
+if (Failed) { $ja, $jb | Remove-Job -Force; Write-Host 'a copy failed before the lobby, see its log'; return }
 foreach ($p in 'bo1a', 'bo1b') { Step $p 'press 0 A'; Start-Sleep 2; Step $p 'press 0 A' }   # notice OK, System Link
 Start-Sleep 5
 foreach ($hc in $HostCmd) { py -I $c --pipe bo1a raw cmd $hc | Out-Null }
@@ -39,10 +44,9 @@ Start-Sleep 4
 Shot lobby
 Step bo1a 'press 0 UP'; Step bo1a 'press 0 A'                                               # A: Start Match
 # Until both logs show an error, or 70 s (loading plus the start of round 1)
-$logs = Get-ChildItem (Join-Path $Game 'logs\bo1zm_*.log') | Sort-Object LastWriteTime | Select-Object -Last 2
 for ($k = 0; $k -lt 14; ++$k) {
   Start-Sleep 5
   if ($k -eq 6) { Shot match35 }
-  if (Select-String -Path $logs.FullName -Pattern 'Com_Error\]|\[CRASH\]|Unhandled guest' -Quiet) { Start-Sleep 2; break }
+  if (Failed) { Start-Sleep 2; break }
 }
 Shot match

@@ -81,10 +81,10 @@ extern "C" void bo1zm_party_clear(uint8_t* base, uint32_t party, uint32_t off, i
 '''
 TABLE_MARK = '// party_tables'
 TABLE_PRELUDE = f'''{TABLE_MARK}: per-player tables moved (tools/party_widen.py, zm/src/bo1zm_party_widen.cpp)
-extern "C" int32_t bo1zm_party_shift[24];  // new address - old address of each table, 0 = not moved
+extern "C" int32_t bo1zm_party_shift[];  // new address - old address of each table, 0 = not moved
 static inline int32_t bo1zm_party_ci(uint32_t a) {{ return bo1zm_party_shift[a - 0x82DAA268u < 0x8000u ? 1 : 0]; }}
 '''
-VALUE = {'S': 'bo1zm_party_slot_count', 'S-1': '(bo1zm_party_slot_count - 1)',
+VALUE = {'S': 'bo1zm_party_slot_count', 'S-1': '(bo1zm_party_slot_count - 1)', 'S+4': '(bo1zm_party_slot_count + 4)',
          'SCAN': '(bo1zm_party_slot_count > 4 ? 19 : 30)'}
 # Arrays of 4 on the stack: 64 bytes of room after each (enough for 18 slots). Function -> end of each array.
 FRAMES = {'823E0C30': (96, 112), '823E1038': (112,), '823F4A50': (96,), '823C9E38': (88,)}
@@ -137,6 +137,10 @@ def patch_site(code, kind, asm):
         n = re.search(r'\d+(?=\(r\d+\)$|$)', asm).group()
         new, k = re.subn(rf'((?:ctx\.)?r\d+)\.(u32|s64) \+ {n}(?=[;),])', rf'\1.\2 + {n} + bo1zm_party_ci(\1.u32)', code, count=1)
         if k: return new
+    elif kind == 'L4':  # rlwinm rD,rS,2,0,29: local player x 4 (players) + player number
+        d, src = re.match(r'rlwinm (r\d+),(r\d+),2,0,29$', asm).groups()
+        new, k = re.subn(rf'((?:ctx\.)?{d}\.u64) = .*?((?:ctx\.)?{src})\.u32.*;', r'\1 = uint64_t(\2.u32) * bo1zm_party_slot_count;', code, count=1)
+        if k: return new
     elif kind == 'SORT':
         if '-11128' in code: return code.replace('-11128', 'bo1zm_party_sort_disp', 1)
     elif kind in ('SESS', 'SESSIDX'):
@@ -167,7 +171,7 @@ def process_sites(text, sites, done):
                     if a.group(1) != pending[1]: raise SystemExit(f'party_widen: {cur} {idx} is {a.group(1)!r}, not {pending[1]!r}')
                     done.add((cur, idx))
             else:
-                if pending:
+                if pending and not s.startswith('temp.f32 ='):  # stfs: converted first, stored in the next statement
                     if 'bo1zm_party_' not in line and not (pending[1].startswith('addic.') and 'xer.ca' in line):
                         line = patch_site(line, *pending); n += 1
                     # addic. comes as carry, then sum: the constant to change is in the second statement

@@ -24,7 +24,7 @@ extern "C" uint32_t bo1zm_party_window[5] = {0, 0, 0, 0, 0};
 extern "C" int32_t bo1zm_party_slot_count = 4;
 extern "C" int32_t bo1zm_party_session_shift = 0;
 extern "C" int32_t bo1zm_party_sort_disp = -11128;  // 0x8364D488, relative to 0x83650000
-extern "C" int32_t bo1zm_party_shift[24] = {};      // new - old address of the tables below
+extern "C" int32_t bo1zm_party_shift[29] = {};      // new - old address of the tables below
 
 namespace {
 uint32_t Load32(const uint8_t* p) { uint32_t v; std::memcpy(&v, p, 4); return __builtin_bswap32(v); }
@@ -97,7 +97,8 @@ uint8_t* g_base = nullptr;
 // other inside a bigger struct, so a 5th entry would overwrite the next field. Table 0 is not static, see below.
 struct Table { uint32_t address, stride; };
 constexpr uint32_t kSvs = 0x83585780, kSnapInfo = 0x83602700, kMatchInfo = 0x82BBD470;
-constexpr Table kTables[24] = {
+constexpr int kTableCount = 29;
+constexpr Table kTables[kTableCount] = {
     {0, 1536},                  // 0: client info in the client's game state
     {0x82DAA268 + 80, 1536},    // 1: client info, server
     {kSvs + 24628, 4}, {kSvs + 24644, 4}, {kSvs + 24660, 4},  // 2-4: next snapshot entity / actor / client
@@ -111,22 +112,33 @@ constexpr Table kTables[24] = {
     {0x832DB014, 4},            // 21
     {0x827D9D78, 416},          // 22: player names on screen (4 local views x 104)
     {0x832D01F8, 68},           // 23: bandwidth history
+    {0x82C0C530, 2368},         // 24: movement / collision state on the server
+    {0x82DC1828, 7464},         // 25: server player records (the zombies' records follow)
+    {0, 0}, {0, 0},             // 26, 27: see kSnapPlayers, kBodies
+    {0x827D9CF8, 16},           // 28: fading of the names over players' heads (the list of names to draw follows)
 };
 // Client game state: one block per local player, allocated for each map, pointer at kCgPointer. The moved client info
 // tables keep the same distance from each other, so one shift serves all of them.
 constexpr uint32_t kCgPointer = 0x836DBAAC, kCgSize = 845136, kCgClientInfo = 767616, kClientInfoSize = 1536;
+// The two snapshots are in the same block: 4 player states (208 bytes) each, followed by the zombies (26). The new lists
+// go behind the client info, again with the game's distances.
+constexpr uint32_t kCgSnapPlayers = 56 + 278072, kSnapSize = 283008, kSnapGap = 32768;
+// 27: the client's copies of dead players' info, indexed by entity number. The game numbers entities 0-3 players, 4-7
+// bodies, 8 and up the rest; with more players the bodies move up, their table stays.
+constexpr int kSnapPlayers = 26, kBodies = 27;
 uint32_t g_client_info = 0;
 
 // A clear that covers a whole old table empties the new one.
 void ClearTables(const uint8_t* d, size_t n) {
   auto covers = [&](uint32_t address, uint32_t size) { return d <= g_base + address && d + n >= g_base + address + size; };
-  for (int i = 1; i < 24; ++i) {
+  for (int i = 1; i < kTableCount; ++i) {
     const Table& t = kTables[i];
     if (t.address && covers(t.address, 4 * t.stride)) std::memset(g_base + uint32_t(t.address + bo1zm_party_shift[i]), 0, size_t(t.stride) * bo1zm_party_slot_count);
   }
   const uint32_t cg = Load32(g_base + kCgPointer);
   if (!cg) return;
   bo1zm_party_shift[0] = int32_t(g_client_info - (cg + kCgClientInfo));  // the game clears the block right after allocating it
+  bo1zm_party_shift[kSnapPlayers] = int32_t(g_client_info + kSnapGap - (cg + kCgSnapPlayers));
   for (uint32_t i = 0; i < 4; ++i) {
     if (covers(cg + i * kCgSize + kCgClientInfo, 4 * kClientInfoSize))
       std::memset(g_base + g_client_info + i * kCgSize, 0, size_t(kClientInfoSize) * bo1zm_party_slot_count);
@@ -197,18 +209,21 @@ void SetupPartyWiden() {
   // Session slots: 4 x 16 bytes at +104, followed by 30 x 64 bytes of addresses of which at most 18 are used. The
   // slots move into the unused end of those (from entry 19.5), so they travel with the object when it is copied.
   // Per-player tables: one block, each table on its own cache lines.
-  uint32_t total = 0, offset[24] = {};
-  for (int i = 1; i < 24; ++i) { offset[i] = total; total += (kTables[i].stride * slots + 127) & ~127u; }
+  uint32_t total = 0, offset[kTableCount] = {};
+  for (int i = 1; i < kTableCount; ++i) { offset[i] = total; total += (kTables[i].stride * slots + 127) & ~127u; }
   const uint32_t block = memory->SystemHeapAlloc(total, 128);
-  const uint32_t client_info = memory->SystemHeapAlloc(3 * kCgSize + slots * kClientInfoSize, 128);
+  static_assert(18 * kClientInfoSize <= kSnapGap);
+  const uint32_t client_size = 3 * kCgSize + kSnapGap + kSnapSize + slots * 208;
+  const uint32_t client_info = memory->SystemHeapAlloc(client_size, 128);
   if (!block || !client_info) {
     REXLOG_ERROR("bo1zm: player tables not moved (no guest memory)");
     return;
   }
   std::memset(g_base + block, 0, total);
-  std::memset(g_base + client_info, 0, 3 * kCgSize + slots * kClientInfoSize);
-  for (int i = 1; i < 24; ++i) if (kTables[i].address) bo1zm_party_shift[i] = int32_t(block + offset[i] - kTables[i].address);
+  std::memset(g_base + client_info, 0, client_size);
+  for (int i = 1; i < kTableCount; ++i) if (kTables[i].address) bo1zm_party_shift[i] = int32_t(block + offset[i] - kTables[i].address);
   bo1zm_party_shift[15] = bo1zm_party_shift[13] - bo1zm_party_shift[14];
+  bo1zm_party_shift[kBodies] = -int32_t((slots - kGameSlots) * kClientInfoSize);
   g_client_info = client_info;
   bo1zm_party_session_shift = 1312;
   bo1zm_party_slot_count = int32_t(slots);
@@ -217,3 +232,38 @@ void SetupPartyWiden() {
               bo1zm_party_window[2], bo1zm_party_window[3], slots);
 }
 }  // namespace bo1zm
+
+// The game empties these counters with a loop over the old tables, right before this call at the start of a map
+// (in 823C2B28; the other caller, 823BC9A0, leaves them alone).
+REX_EXTERN(__imp__sub_823C4AD8);
+REX_HOOK_RAW(sub_823C4AD8) {
+  if (g_client_info && ctx.lr >= 0x823C2B28u && ctx.lr < 0x823C3390u) {
+    for (int i : {2, 3, 4, 8}) std::memset(base + uint32_t(kTables[i].address + bo1zm_party_shift[i]), 0, size_t(kTables[i].stride) * bo1zm_party_slot_count);
+  }
+  __imp__sub_823C4AD8(ctx, base);
+}
+
+// Movement state (table 24): objects with a constructor, which the game only runs for its 4. It no longer touches those
+// except for the reset below, so entry 0 serves as the pattern for all.
+namespace {
+template <typename F>
+void ForMovement(uint8_t* base, F&& f) {
+  if (!g_client_info) return;
+  uint8_t* moved = base + uint32_t(kTables[24].address + bo1zm_party_shift[24]);
+  for (int i = 0; i < bo1zm_party_slot_count; ++i) f(moved + i * kTables[24].stride, base + kTables[24].address);
+}
+}  // namespace
+REX_EXTERN(__imp__sub_826016A0);
+REX_HOOK_RAW(sub_826016A0) {  // the constructor, at game start (after SetupPartyWiden)
+  __imp__sub_826016A0(ctx, base);
+  ForMovement(base, [](uint8_t* p, const uint8_t* first) { std::memcpy(p, first, kTables[24].stride); });
+}
+REX_EXTERN(__imp__sub_82269A88);
+REX_HOOK_RAW(sub_82269A88) {  // end of a map: resets the 4 players' movement state (unrolled), then other things
+  ForMovement(base, [](uint8_t* p, const uint8_t* first) {
+    std::memcpy(p + 624, first + 624, 12);
+    std::memcpy(p + 640, first + 640, 12);
+    std::memcpy(p + 736, first + 736, 5);
+  });
+  __imp__sub_82269A88(ctx, base);
+}
