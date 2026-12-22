@@ -1,25 +1,91 @@
-// More than 4 System Link lobby members (bo1zm_party_slots, experiment).
+// More than 4 System Link lobby members (bo1zm_max_clients above 4, experiment).
 //
 // The two lobby ("party") objects, 0x83646EA0 and 0x83649F38 in TU11 default.xex, keep their members in a fixed
 // table of 4 x 232 bytes at +4736, with other fields right after it. tools/party_widen.py (run by codegen.sh) routes
 // every guest access that can reach that table through BO1_PW(), which looks up bo1zm_party_window: with more than 4
-// slots the tables live in guest memory allocated here, sized for bo1zm_party_slots members. Whole-struct clears and
+// slots the tables live in guest memory allocated here, sized for bo1zm_max_clients members. Whole-struct clears and
 // copies (the native CRT memset / memcpy) are mirrored into the new tables by the observer below.
+// The limits themselves (loops to 4, message widths, stack arrays) are in tools/party_sites.txt: every place where
+// Zombies has 4 and the Multiplayer build of the same engine has 18. All consoles in a lobby need the same value.
 // Found 2026-12-21: a 5th joiner got slot 4, past the table, and was removed at once.
 
 #include <cstring>
 
 #include <rex/cvar.h>
+#include <rex/hook.h>
 #include <rex/kernel/crt_observer.h>
 #include <rex/logging.h>
 #include <rex/system/kernel_state.h>
 
-REXCVAR_DEFINE_INT32(bo1zm_party_slots, 4, "BO1",
-                     "System Link lobby members (experiment): 4 is the game's own table; more moves it to a bigger one")
-    .range(4, 18);
+REXCVAR_DECLARE(int32_t, bo1zm_max_clients);  // bo1zm_console.cpp
 
 // Read by the generated code (tools/party_widen.py): old table 0, old table 1, new table 0, new table 1, size.
 extern "C" uint32_t bo1zm_party_window[5] = {0, 0, 0, 0, 0};
+extern "C" int32_t bo1zm_party_slot_count = 4;
+extern "C" int32_t bo1zm_party_session_shift = 0;
+extern "C" int32_t bo1zm_party_sort_disp = -11128;  // 0x8364D488, relative to 0x83650000
+
+namespace {
+uint32_t Load32(const uint8_t* p) { uint32_t v; std::memcpy(&v, p, 4); return __builtin_bswap32(v); }
+void Store32(uint8_t* p, uint32_t v) { v = __builtin_bswap32(v); std::memcpy(p, &v, 4); }
+
+// Member i (4 and up) of a lobby object, or nullptr when the table was not moved.
+uint8_t* ExtraMember(uint8_t* base, uint32_t party, int i) {
+  for (int t = 0; t < 2; ++t) {
+    if (bo1zm_party_window[4] && party + 4736 == bo1zm_party_window[t]) return base + bo1zm_party_window[2 + t] + 232 * i;
+  }
+  return nullptr;
+}
+template <typename F>
+void ForExtraMembers(uint8_t* base, uint32_t party, int min_status, F&& f) {
+  for (int i = 4; i < bo1zm_party_slot_count; ++i) {
+    uint8_t* m = ExtraMember(base, party, i);
+    if (m && m[0] >= min_status) f(i, m);
+  }
+}
+}  // namespace
+
+// Unrolled loops over the game's 4 members go on here with the others; off is the field's offset for member 0.
+// mode 0: count, 1: or, 2: and, 3: bit mask of the members.
+extern "C" uint32_t bo1zm_party_fold(uint8_t* base, uint32_t party, uint32_t off, int min_status, int mode, uint32_t acc) {
+  ForExtraMembers(base, party, min_status, [&](int i, uint8_t* m) {
+    if (mode == 0) ++acc;
+    else if (mode == 3) acc |= 1u << i;
+    else if (mode == 1) acc |= Load32(m + off - 4736);
+    else acc &= Load32(m + off - 4736);
+  });
+  return acc;
+}
+extern "C" void bo1zm_party_clear(uint8_t* base, uint32_t party, uint32_t off, int min_status, uint32_t mask) {
+  ForExtraMembers(base, party, min_status, [&](int, uint8_t* m) { Store32(m + off - 4736, Load32(m + off - 4736) & ~mask); });
+}
+
+// Whole functions that are one unrolled loop.
+#define COUNT_HOOK(addr, test)                                                      \
+  REX_EXTERN(__imp__sub_##addr);                                                    \
+  REX_HOOK_RAW(sub_##addr) {                                                        \
+    const uint32_t party = ctx.r3.u32, want = ctx.r4.u32;                           \
+    (void)want;                                                                     \
+    __imp__sub_##addr(ctx, base);                                                   \
+    ForExtraMembers(base, party, 3, [&](int, uint8_t* m) { if (test) ++ctx.r3.u64; }); \
+  }
+COUNT_HOOK(823E25D0, Load32(m + 188) == want)
+COUNT_HOOK(823E2650, m[192] != 0)
+COUNT_HOOK(823F56E8, Load32(m + 176) == want)
+
+REX_EXTERN(__imp__sub_823ED6B0);
+REX_HOOK_RAW(sub_823ED6B0) {  // forget member r4 in everyone's mask
+  const uint32_t party = ctx.r3.u32, member = ctx.r4.u32;
+  __imp__sub_823ED6B0(ctx, base);
+  bo1zm_party_clear(base, party, 4884, 2, member < 32 ? 1u << member : 0);
+}
+
+REX_EXTERN(__imp__sub_824619C0);
+REX_HOOK_RAW(sub_824619C0) {  // free session slots
+  const uint8_t* slots = base + ctx.r3.u32 + 104 + bo1zm_party_session_shift;
+  __imp__sub_824619C0(ctx, base);
+  for (int i = 4; i < bo1zm_party_slot_count; ++i) if (slots[16 * i]) --ctx.r3.s64;
+}
 
 namespace {
 constexpr uint32_t kParties[2] = {0x83646EA0u, 0x83649F38u};
@@ -48,6 +114,15 @@ void OnMemOp(rex::kernel::crt::MemOp op, void* dst, const void* src, size_t n) {
     if (op == rex::kernel::crt::MemOp::kCopy && Overlap(s, n, t, lo, hi)) {
       std::memcpy(d + (g_base + bo1zm_party_window[t] + lo - s), moved + lo, hi - lo);
     }
+    // Members past the game's 4: a whole clear empties them, a copy between the two lobby objects takes them along.
+    if (Overlap(d, n, t, lo, hi) && lo == 0 && hi == kGameSlots * kMemberSize) {
+      const uint8_t* from = nullptr;
+      if (op == rex::kernel::crt::MemOp::kCopy && Overlap(s, n, 1 - t, lo, hi) && lo == 0 && hi == kGameSlots * kMemberSize)
+        from = g_base + bo1zm_party_window[2 + 1 - t];
+      const size_t extra = bo1zm_party_window[4] - kGameSlots * kMemberSize;
+      if (from) std::memcpy(moved + hi, from + hi, extra);
+      else std::memset(moved + kGameSlots * kMemberSize, 0, extra);
+    }
     // Clear of / copy into a party: the old table now holds the new bytes, carry them over.
     if (Overlap(d, n, t, lo, hi)) std::memcpy(moved + lo, g_base + bo1zm_party_window[t] + lo, hi - lo);
   }
@@ -56,7 +131,7 @@ void OnMemOp(rex::kernel::crt::MemOp op, void* dst, const void* src, size_t n) {
 
 namespace bo1zm {
 void SetupPartyWiden() {
-  const uint32_t slots = uint32_t(REXCVAR_GET(bo1zm_party_slots));
+  const uint32_t slots = uint32_t(REXCVAR_GET(bo1zm_max_clients));
   if (slots <= kGameSlots) return;
   auto* memory = REX_KERNEL_MEMORY();
   g_base = memory->virtual_membase();
@@ -72,9 +147,17 @@ void SetupPartyWiden() {
     bo1zm_party_window[t] = kParties[t] + kTableOffset;
     bo1zm_party_window[2 + t] = moved;
   }
-  rex::kernel::crt::SetMemOpObserver(OnMemOp);
-  bo1zm_party_window[4] = size;  // last: turns the redirect on
-  REXLOG_WARN("bo1zm: lobby member table moved to {:08X} / {:08X}, {} slots (experiment, bo1zm_party_slots)",
+  // Lobby order array (int[4] at 0x8364D488).
+  const uint32_t order = memory->SystemHeapAlloc(slots * 4);
+  if (!order) return;
+  for (uint32_t i = 0; i < slots; ++i) Store32(g_base + order + 4 * i, i);
+  bo1zm_party_sort_disp = int32_t(order - 0x83650000u);
+  // Session slots: 4 x 16 bytes at +104, followed by 30 x 64 bytes of addresses of which at most 18 are used. The
+  // slots move into the unused end of those (from entry 19.5), so they travel with the object when it is copied.
+  bo1zm_party_session_shift = 1312;
+  bo1zm_party_slot_count = int32_t(slots);
+  rex::kernel::crt::SetMemOpObserver(OnMemOp);  bo1zm_party_window[4] = size;  // last: turns the redirect on
+  REXLOG_WARN("bo1zm: lobby member table moved to {:08X} / {:08X}, {} slots (experiment, bo1zm_max_clients)",
               bo1zm_party_window[2], bo1zm_party_window[3], slots);
 }
 }  // namespace bo1zm

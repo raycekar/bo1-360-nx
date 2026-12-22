@@ -70,18 +70,123 @@ def process(text):
     return ''.join(out), n
 
 
+# ---- limits of 4 (tools/party_sites.txt), stack arrays and unrolled loops ----
+SITE_MARK = '// party_sites'
+SITE_PRELUDE = f'''{SITE_MARK}: lobby limits follow the slot count (tools/party_widen.py, zm/src/bo1zm_party_widen.cpp)
+extern "C" int32_t bo1zm_party_slot_count;    // 4 = the game's own
+extern "C" int32_t bo1zm_party_session_shift; // session slot table: distance moved inside the session object
+extern "C" int32_t bo1zm_party_sort_disp;     // lobby order array, relative to 0x83650000
+extern "C" uint32_t bo1zm_party_fold(uint8_t* base, uint32_t party, uint32_t off, int min_status, int mode, uint32_t acc);
+extern "C" void bo1zm_party_clear(uint8_t* base, uint32_t party, uint32_t off, int min_status, uint32_t mask);
+'''
+VALUE = {'S': 'bo1zm_party_slot_count', 'S-1': '(bo1zm_party_slot_count - 1)',
+         'SCAN': '(bo1zm_party_slot_count > 4 ? 19 : 30)'}
+# Arrays of 4 ints on the stack: 64 bytes of room after each (enough for 18 slots). Function -> end of each array.
+FRAMES = {'823E0C30': (96, 112), '823E1038': (112,), '823F4A50': (96,)}
+# Loops over the 4 members that the compiler unrolled: carry on from member 4 at the label after the last one.
+FOLD = '{dst}.u64 = bo1zm_party_fold(base, {party}.u32, {off}, {st}, {mode}, {dst}.u32);'
+CLEAR = 'bo1zm_party_clear(base, r31.u32, {off}, {st}, {mask});'
+INJECT = {
+    ('823E1FC0', '823E2028'): [FOLD.format(dst='ctx.r3', party='r31', off=4880, st=3, mode=2)],
+    ('823E22A8', '823E2300'): [FOLD.format(dst='ctx.r11', party='ctx.r3', off=0, st=3, mode=0)],
+    ('823E3660', '823E36D8'): [FOLD.format(dst='ctx.r10', party='ctx.r11', off=0, st=3, mode=0)],
+    ('823E67B8', '823E6820'): [FOLD.format(dst='ctx.r4', party='r31', off=4880, st=3, mode=1)],
+    ('823E6898', '823E68FC'): [FOLD.format(dst='ctx.r4', party='ctx.r3', off=4880, st=3, mode=1)],
+    ('823E6958', '823E69BC'): [FOLD.format(dst='ctx.r4', party='ctx.r3', off=4880, st=3, mode=1)],
+    ('823EF6C0', '823EF83C'): [FOLD.format(dst='ctx.r11', party='r31', off=0, st=3, mode=3)],
+    ('823E5DB8', '823E5EF8'): [CLEAR.format(off=o, st=3, mask='~0u') for o in (4840, 4884, 4920)],
+    ('823ED5E8', '823ED688'): [CLEAR.format(off=4836, st=4, mask='~0u')],
+    ('823F01B8', '823F0430'): [CLEAR.format(off=4884, st=2, mask='ctx.r11.u32')],
+}
+func_re = re.compile(r'^DEFINE_REX_FUNC\(sub_([0-9A-F]+)\)')
+asm_re = re.compile(r'^// (\w+\.?(?:\s.*)?)$')
+label_re = re.compile(r'^loc_([0-9A-F]+):')
+r1_re = re.compile(r'(ctx\.r1\.(?:u32|s64) \+ )(\d+)\b')
+
+
+def load_sites(path):
+    sites = {}
+    for line in open(path, encoding='utf-8'):
+        if line.startswith('#') or not line.strip(): continue
+        f, i, kind, asm = line.rstrip('\n').split(' ', 3)
+        sites[(f, int(i))] = (kind, asm)
+    return sites
+
+
+def patch_site(code, kind, asm):
+    old = asm.split(',')[-1]
+    if kind in VALUE or kind.startswith('S*'):
+        val = VALUE.get(kind) or f'(bo1zm_party_slot_count * {kind[2:]})'
+        for a, b in ((f', {old}, xer)', f', {val}, xer)'), (f'.s64 = {old};', f'.s64 = {val};'), (f' + {old};', f' + {val};')):
+            if a in code: return code.replace(a, b, 1)
+    elif kind == 'SORT':
+        if '-11128' in code: return code.replace('-11128', 'bo1zm_party_sort_disp', 1)
+    elif kind in ('SESS', 'SESSIDX'):
+        d = re.search(r'\d+', asm.split(',')[-1]).group()
+        extra = 'bo1zm_party_session_shift' + (' / 16' if kind == 'SESSIDX' else '')
+        new, n = re.subn(rf' \+ {d}\b', f' + {d} + {extra}', code, count=1)
+        if n: return new
+    raise SystemExit(f'party_widen: cannot patch {asm!r} ({kind}): {code!r}')
+
+
+def process_sites(text, sites, done):
+    if SITE_MARK in text: return text, 0
+    out, n, cur, idx, pending = [], 0, None, -1, None
+    for line in text.splitlines(keepends=True):
+        s = line.strip()
+        m = func_re.match(line)
+        if m: cur, idx, pending = m.group(1), -1, None
+        elif cur:
+            a = asm_re.match(s)
+            if a:
+                if pending: raise SystemExit(f'party_widen: no code after {cur} {pending}')
+                idx += 1
+                pending = sites.get((cur, idx))
+                if pending:
+                    if a.group(1) != pending[1]: raise SystemExit(f'party_widen: {cur} {idx} is {a.group(1)!r}, not {pending[1]!r}')
+                    done.add((cur, idx))
+            else:
+                if pending:
+                    line = patch_site(line, *pending); pending = None; n += 1
+                if cur in FRAMES:
+                    cuts = FRAMES[cur]
+                    grow = lambda x: int(x) + 64 * sum(int(x) >= c for c in cuts)
+                    line = r1_re.sub(lambda k: k.group(1) + str(grow(k.group(2))), line)
+                    k = re.match(r'^(\s*ea = )-(\d+)( \+ ctx\.r1\.u32;\s*)$', line)
+                    if k: line = f'{k.group(1)}-{grow(k.group(2))}{k.group(3)}'; done.add((cur, 'frame'))
+        out.append(line)
+        m = label_re.match(s)
+        if m and cur and (cur, m.group(1)) in INJECT:
+            out += ['\t' + c + '\n' for c in INJECT[(cur, m.group(1))]]
+            done.add((cur, m.group(1))); n += 1
+    if n == 0: return text, 0
+    for i, line in enumerate(out):
+        if include_re.match(line):
+            out.insert(i + 1, SITE_PRELUDE); break
+    return ''.join(out), n
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True)
     ap.add_argument('--fix', action='store_true')
     a = ap.parse_args()
-    total = files = 0
+    total = files = nsites = 0
+    sites = load_sites(pathlib.Path(__file__).with_name('party_sites.txt'))
+    done = set()
+    results = []
     for f in sorted(pathlib.Path(a.gen).glob('*.cpp')):
         text = f.read_text(encoding='utf-8')
         new, n = process(text)
-        if n:
-            total += n; files += 1
-            if a.fix: f.write_text(new, encoding='utf-8', newline='')
+        new, k = process_sites(new, sites, done)
+        if n: total += n; files += 1
+        nsites += k
+        if new != text: results.append((f, new))
+    want = set(sites) | set(INJECT) | {(f, 'frame') for f in FRAMES}
+    if nsites and done != want: raise SystemExit(f'party_widen: not found: {sorted(map(str, want - done))}')
+    if a.fix:
+        for f, new in results: f.write_text(new, encoding='utf-8', newline='')
+    print(f'party_widen: {nsites} limit sites')
     print(f'party_widen: {total} sites in {files} files' + ('' if a.fix else ' (dry run)'))
 
 
