@@ -28,6 +28,9 @@
 #include <rex/logging.h>
 #include <rex/math.h>
 
+REXCVAR_DEFINE_BOOL(texture_reload_late_writes, true, "GPU",
+                    "Reload textures the CPU wrote during their upload (false: they may keep old contents)");
+
 REXCVAR_DEFINE_INT32(texture_cache_memory_limit_render_to_texture, 24, "GPU",
                      "Texture cache memory limit for render-to-texture (MB)")
     .range(1, 256)
@@ -695,7 +698,7 @@ void TextureCache::Texture::MakeUpToDateAndWatch(
   // else notices: the texture must stay outdated, or it keeps the old contents until the next write (BO1: models
   // black for a whole match, their light is written once into a shared texture while they stand still).
   const auto written_since_upload = [&](uint32_t page, uint32_t size) {
-    if (shared_memory.IsRangeValid(page << 12, size)) return false;
+    if (!REXCVAR_GET(texture_reload_late_writes) || shared_memory.IsRangeValid(page << 12, size)) return false;
     texture_cache().texture_became_outdated_.store(true, std::memory_order_release);
     static std::atomic<uint32_t> count{0};
     if (const uint32_t n = ++count; std::has_single_bit(n))
