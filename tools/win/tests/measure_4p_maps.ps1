@@ -11,7 +11,7 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 foreach ($m in $Maps) {
   $n = $names[$m]
   & "$Win\run.ps1" zm -Pads 4 -Extra (@('--bo1zm_god=true') + $Extra) | Out-Null
-  $s = @('wait 45000', 'press 0 START', 'wait 3000', 'press 0 DOWN', 'press 0 DOWN', 'press 0 A', 'wait 3000',
+  $s = @('until com_introPlayed 1 60000 0 START', 'wait 2000', 'press 0 START', 'wait 3000', 'press 0 DOWN', 'press 0 DOWN', 'press 0 A', 'wait 3000',
          'press 0 DOWN', 'press 0 A', 'wait 4000',
          'press 0 DOWN', 'press 0 A', 'wait 2500')
   $s += @('press 0 DOWN') * $m

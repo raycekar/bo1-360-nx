@@ -8,6 +8,8 @@ CLI:
   py -I bo1ctl.py raw <command line...>                   send any line, print the answer
   py -I bo1ctl.py run <script.txt>                        run a script of the lines above, one per line,
                                                           plus "wait <ms>" and "# comments"
+  until <dvar> <text> <max ms> [<pad> <BUTTON>]           wait until the setting's value contains text (tapping the
+                                                          button meanwhile, e.g. to skip the intro movies)
 Pads are numbered 0-3 (player 1 = 0). "all" means every pad.
 """
 import sys
@@ -86,6 +88,24 @@ class Ctl:
         time.sleep(ms / 1000)
         self.set(pad, **({"lt": 0} if which.upper() == "L" else {"rt": 0}))
 
+    def dvar(self, name):
+        """The setting's current value as text, None if the game does not know it (yet)."""
+        a = self.cmd("dvar " + name)
+        return None if a.startswith("error") else a.split(" = ", 1)[-1].split(" (reset", 1)[0].strip('"')
+
+    def until(self, name, text, ms, pad=None, button=None):
+        end, tap = time.time() + ms / 1000, 0
+        while True:
+            v = self.dvar(name)
+            if v is not None and text in v:
+                return
+            if time.time() > end:
+                raise TimeoutError(f"{name} is {v!r}, not {text!r}, after {ms} ms")
+            if button and time.time() > tap:
+                self.press(pad, button, 80)
+                tap = time.time() + 0.4
+            time.sleep(0.1)
+
     def line(self, text):
         a = text.split()
         if not a or a[0].startswith("#"):
@@ -93,6 +113,8 @@ class Ctl:
         op = a[0].lower()
         if op == "wait":
             time.sleep(int(a[1]) / 1000)
+        elif op == "until":
+            self.until(a[1], a[2], int(a[3]), *a[4:6])
         elif op == "press":
             self.press(a[1], a[2], int(a[3]) if len(a) > 3 else 120)
         elif op == "stick":

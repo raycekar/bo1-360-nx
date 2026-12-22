@@ -1,16 +1,14 @@
 # From launch to the Zombies System Link screen (pad 0).
-wait 45000
+# Intro movies skipped with START, then the title screen and the main menu.
+until com_introPlayed 1 60000 0 START
+wait 2000
 press 0 START
-wait 3000
+wait 1200
 press 0 DOWN
-wait 700
 press 0 DOWN
-wait 700
 press 0 A
-wait 3000
+wait 1200
 press 0 DOWN
-wait 700
 press 0 DOWN
-wait 700
 press 0 A
-wait 5000
+wait 1500

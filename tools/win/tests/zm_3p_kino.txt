@@ -1,5 +1,6 @@
 # From launch (run.ps1 zm -Pads 4) to Kino der Toten, 4-player split screen.
-wait 45000
+until com_introPlayed 1 60000 0 START
+wait 2000
 press 0 START
 wait 3000
 press 0 DOWN

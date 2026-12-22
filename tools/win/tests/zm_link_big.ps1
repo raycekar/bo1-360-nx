@@ -19,34 +19,32 @@ $logs = Get-ChildItem (Join-Path $Game 'logs\bo1zm_*.log') | Sort-Object LastWri
 function Failed { [bool](Select-String -Path $logs.FullName -Pattern 'Com_Error\]|\[CRASH\] native frame' -Quiet) }
 function Up($pipe) { [bool]([IO.Directory]::GetFiles("\\.\pipe\") -like "*\$pipe") }   # a dead copy would cost a 60 s wait
 function Step($pipe, $line) { if (Up $pipe) { py -I $c --pipe $pipe $line.Split(' ') | Out-Null } }
+function Until($pipe, $what) { if ((Up $pipe) -and -not (Failed)) { py -I $c --pipe $pipe until $what.Split(' ') 2>&1 | Select-Object -Last 1 | Write-Host } }
 function Shot($name) {
   if (Up bo1a) { py -I $c --pipe bo1a raw shot "$Out\big_${name}_a.png" | Out-Null }
   if (Up bo1b) { py -I $c --pipe bo1b raw shot "$Out\big_${name}_b.png" | Out-Null }
 }
 $ja = Start-Job { py -I $using:c --pipe bo1a run (Join-Path $using:PSScriptRoot 'zm_systemlink.txt') }
 $jb = Start-Job { py -I $using:c --pipe bo1b run (Join-Path $using:PSScriptRoot 'zm_systemlink.txt') }
-for ($k = 0; $k -lt 75 -and ($ja, $jb | Where-Object State -eq 'Running') -and -not (Failed); ++$k) { Start-Sleep 2 }
+for ($k = 0; $k -lt 75 -and ($ja, $jb | Where-Object State -eq 'Running') -and -not (Failed); ++$k) { Start-Sleep 1 }
 if (Failed) { $ja, $jb | Remove-Job -Force; Write-Host 'a copy failed before the lobby, see its log'; return }
-foreach ($p in 'bo1a', 'bo1b') { Step $p 'press 0 A'; Start-Sleep 2; Step $p 'press 0 A' }   # notice OK, System Link
-Start-Sleep 5
+foreach ($p in 'bo1a', 'bo1b') { Step $p 'press 0 A'; Start-Sleep 1; Step $p 'press 0 A' }   # notice OK, System Link
+Start-Sleep 3
 foreach ($hc in $HostCmd) { py -I $c --pipe bo1a raw cmd $hc | Out-Null }
 Step bo1a 'press 0 DOWN'; Step bo1a 'press 0 A'                                            # A: Create Game
-Start-Sleep 6
-for ($i = 1; $i -lt $PadsA; ++$i) { Step bo1a "press $i A"; Start-Sleep 2 }                # A's other players join
+Until bo1a 'party_iamhost 1 15000'; Start-Sleep 1
+for ($i = 1; $i -lt $PadsA; ++$i) { Step bo1a "press $i A"; Until bo1a "party_playerCount $($i + 1) 8000" }                # A's other players join
 Step bo1b 'press 0 A'                                                                       # B: Join Game (list)
-Start-Sleep 8
+Start-Sleep 5
 Shot list
 Step bo1b 'press 0 A'                                                                       # B: join the host
-Start-Sleep 5; Shot lobby5
-for ($i = 1; $i -lt $PadsB; ++$i) { Step bo1b "press $i A"; Start-Sleep 2 }                # B's other players join
+Until bo1a "party_playerCount $($PadsA + 1) 15000"
+for ($i = 1; $i -lt $PadsB; ++$i) { Step bo1b "press $i A"; Until bo1a "party_playerCount $($PadsA + $i + 1) 8000" }                # B's other players join
 if ($HoldS -gt 0) { for ($k = 30; $k -le $HoldS; $k += 30) { Start-Sleep 30; Shot "hold$k" }; return }
-Start-Sleep 4
+Start-Sleep 1
 Shot lobby
 Step bo1a 'press 0 UP'; Step bo1a 'press 0 A'                                               # A: Start Match
-# Until both logs show an error, or 70 s (loading plus the start of round 1)
-for ($k = 0; $k -lt 14; ++$k) {
-  Start-Sleep 5
-  if ($k -eq 6) { Shot match35 }
-  if (Failed) { Start-Sleep 2; break }
-}
+Until bo1a 'cl_ingame 1 120000'
+Until bo1b 'cl_ingame 1 60000'
+Start-Sleep 12                                                                              # opening flash, first zombies
 Shot match

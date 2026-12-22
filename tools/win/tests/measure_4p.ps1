@@ -7,6 +7,6 @@ $Out = Join-Path $Dev 'out'
 $c = (Join-Path $Win 'bo1ctl.py')
 & (Join-Path $Win 'run.ps1') zm -Pads 4 -Extra $Extra | Out-Null
 py -I $c run $PSScriptRoot\zm_4p_kino.txt | Out-Null
-Start-Sleep 90
+Start-Sleep 55   # the match is loaded here; let the first zombies come and the numbers settle
 $log = (Get-ChildItem $Game\logs\bo1zm*.log | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
 Select-String $log -Pattern '\[frames\]' | Select-Object -Last 3 | ForEach-Object { ($_.Line -split '\[frames\] ')[1] }

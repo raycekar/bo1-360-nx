@@ -1,5 +1,6 @@
 # From launch to Kino der Toten solo (player 1 = pad 0). Run: py -I tools\bo1ctl.py run tests\zm_solo_kino.txt
-wait 45000
+until com_introPlayed 1 60000 0 START
+wait 2000
 press 0 START
 wait 3000
 press 0 DOWN

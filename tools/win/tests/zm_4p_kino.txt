@@ -1,19 +1,23 @@
-# From launch (run.ps1 zm -Pads 4) to Kino der Toten, 4-player split screen.
-wait 45000
+# From launch (run.ps1 zm -Pads 4) to Kino der Toten, 4-player split screen; ends when the match is loaded.
+# Intro movies skipped with START, then the title screen and the main menu.
+until com_introPlayed 1 60000 0 START
+wait 2000
 press 0 START
-wait 3000
+wait 1200
 press 0 DOWN
 press 0 DOWN
 press 0 A
-wait 3000
+wait 1200
 press 0 DOWN
 press 0 A
-wait 4000
+wait 1500
 press 1 A
-wait 1500
+wait 400
 press 2 A
-wait 1500
+wait 400
 press 3 A
-wait 2500
+until splitscreen_lobbyPlayerCount 4/ 10000
 shot dev\out\ss_lobby.png
 press 0 A
+until mapname zombie_theater 10000
+until cl_ingame 1 120000
