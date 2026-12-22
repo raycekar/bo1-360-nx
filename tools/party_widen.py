@@ -86,8 +86,9 @@ static inline int32_t bo1zm_party_ci(uint32_t a) {{ return bo1zm_party_shift[a -
 '''
 VALUE = {'S': 'bo1zm_party_slot_count', 'S-1': '(bo1zm_party_slot_count - 1)',
          'SCAN': '(bo1zm_party_slot_count > 4 ? 19 : 30)'}
-# Arrays of 4 ints on the stack: 64 bytes of room after each (enough for 18 slots). Function -> end of each array.
-FRAMES = {'823E0C30': (96, 112), '823E1038': (112,), '823F4A50': (96,)}
+# Arrays of 4 on the stack: 64 bytes of room after each (enough for 18 slots). Function -> end of each array.
+FRAMES = {'823E0C30': (96, 112), '823E1038': (112,), '823F4A50': (96,), '823C9E38': (88,)}
+FRAME_MARK = ' //party_frame'  # at the end of the function's first line: its stack is already bigger
 # Loops over the 4 members that the compiler unrolled: carry on from member 4 at the label after the last one.
 FOLD = '{dst}.u64 = bo1zm_party_fold(base, {party}.u32, {off}, {st}, {mode}, {dst}.u32);'
 CLEAR = 'bo1zm_party_clear(base, r31.u32, {off}, {st}, {mask});'
@@ -148,11 +149,14 @@ def patch_site(code, kind, asm):
 
 def process_sites(text, sites, done):
     marked = SITE_MARK in text  # already patched once: only sites added since then are new
-    out, n, cur, idx, pending = [], 0, None, -1, None
+    out, n, cur, idx, pending, framed = [], 0, None, -1, None, False
     for line in text.splitlines(keepends=True):
         s = line.strip()
         m = func_re.match(line)
-        if m: cur, idx, pending = m.group(1), -1, None
+        if m:
+            cur, idx, pending, framed = m.group(1), -1, None, FRAME_MARK in line
+            if framed: done.add((cur, 'frame'))
+            elif cur in FRAMES: line = line.rstrip('\r\n') + FRAME_MARK + '\n'
         elif cur:
             a = asm_re.match(s)
             if a:
@@ -168,8 +172,7 @@ def process_sites(text, sites, done):
                         line = patch_site(line, *pending); n += 1
                     # addic. comes as carry, then sum: the constant to change is in the second statement
                     pending = None if 'bo1zm_party_' in line else pending
-                if cur in FRAMES and marked: done.add((cur, 'frame'))
-                elif cur in FRAMES:
+                if cur in FRAMES and not framed:
                     cuts = FRAMES[cur]
                     grow = lambda x: int(x) + 64 * sum(int(x) >= c for c in cuts)
                     line = r1_re.sub(lambda k: k.group(1) + str(grow(k.group(2))), line)
