@@ -24,7 +24,7 @@ extern "C" uint32_t bo1zm_party_window[5] = {0, 0, 0, 0, 0};
 extern "C" int32_t bo1zm_party_slot_count = 4;
 extern "C" int32_t bo1zm_party_session_shift = 0;
 extern "C" int32_t bo1zm_party_sort_disp = -11128;  // 0x8364D488, relative to 0x83650000
-extern "C" int32_t bo1zm_party_shift[29] = {};      // new - old address of the tables below
+extern "C" int32_t bo1zm_party_shift[31] = {};      // new - old address of the tables below
 
 namespace {
 uint32_t Load32(const uint8_t* p) { uint32_t v; std::memcpy(&v, p, 4); return __builtin_bswap32(v); }
@@ -97,7 +97,7 @@ uint8_t* g_base = nullptr;
 // other inside a bigger struct, so a 5th entry would overwrite the next field. Table 0 is not static, see below.
 struct Table { uint32_t address, stride; };
 constexpr uint32_t kSvs = 0x83585780, kSnapInfo = 0x83602700, kMatchInfo = 0x82BBD470;
-constexpr int kTableCount = 29;
+constexpr int kTableCount = 31;
 constexpr Table kTables[kTableCount] = {
     {0, 1536},                  // 0: client info in the client's game state
     {0x82DAA268 + 80, 1536},    // 1: client info, server
@@ -116,6 +116,8 @@ constexpr Table kTables[kTableCount] = {
     {0x82DC1828, 7464},         // 25: server player records (the zombies' records follow)
     {0, 0}, {0, 0},             // 26, 27: see kSnapPlayers, kBodies
     {0x827D9CF8, 16},           // 28: fading of the names over players' heads (the list of names to draw follows)
+    {kSvs + 69836, 4},          // 29: buffers of past zombie states, one per client
+    {0, 0},                     // 30: the snapshot worker's copy of 29 (reads 29 itself)
 };
 // Client game state: one block per local player, allocated for each map, pointer at kCgPointer. The moved client info
 // tables keep the same distance from each other, so one shift serves all of them.
@@ -223,6 +225,7 @@ void SetupPartyWiden() {
   std::memset(g_base + client_info, 0, client_size);
   for (int i = 1; i < kTableCount; ++i) if (kTables[i].address) bo1zm_party_shift[i] = int32_t(block + offset[i] - kTables[i].address);
   bo1zm_party_shift[15] = bo1zm_party_shift[13] - bo1zm_party_shift[14];
+  bo1zm_party_shift[30] = int32_t(kTables[29].address + bo1zm_party_shift[29] - (kSnapInfo + 152));
   bo1zm_party_shift[kBodies] = -int32_t((slots - kGameSlots) * kClientInfoSize);
   g_client_info = client_info;
   bo1zm_party_session_shift = 1312;

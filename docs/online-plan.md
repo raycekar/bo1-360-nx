@@ -101,6 +101,10 @@ How it works:
 
 Known gaps:
 
-- The lobby text "N/8 PLAYERS" counts only the players on that console.
+- 2026-12-22, two copies on one PC, Kino der Toten: 4+1 and 4+4 players start and ran for over 2 minutes with zombies and god mode. Not tested: two PCs, dying and respawning, a second match in a row, other maps, more than 8 players.
+- Score list on screen: with 8 players some rows are missing, and the joining copy shows 0 for others.
+- Players 5-8 all start at the same place in Kino's theater instead of the lobby (probably because the map has 4 starting points).
+- In some System Link runs the host's views 2-4 showed a frozen menu picture instead of the game (also with 3+1 players and the default setting). Not seen since the test scripts skip the intro movies; cause unknown.
+- A weapon in split-screen views 3-4 is sometimes black, also offline with the default setting.
 - Left at 4: team grouping (823ED090, 823E87D0, 823EDCD8; Zombies has no teams), the vote list (823F63D0), session leave lists (82462C10, 82462F10, 82462DD0), statistics (8245D6B8, 8246F418).
 - 2026-12-21: two copies crashed once in the lobby (null read, frame 0x8260E410, lr 0x824EA94C). Not seen again, cause unknown.
