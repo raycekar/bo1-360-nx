@@ -32,8 +32,76 @@
 #include <rex/math.h>
 #include <rex/ui/d3d12/d3d12_upload_buffer_pool.h>
 #include <rex/ui/d3d12/d3d12_util.h>
+#include <rex/cvar.h>
+
+#include <chrono>
+
+// bo1-360-nx: BO1 streams textures through a fixed pool, so in split screen the guest constantly puts new images
+// (new texture keys) where old ones were. Each new key created a committed resource and the trimmed old ones were
+// released: ~14 % of the GPU thread in driver allocation calls in 4-player Multiplayer. Keep released texture
+// resources by description and hand them to the next texture that needs the same one.
+REXCVAR_DEFINE_INT32(d3d12_texture_recycle_mb, 512, "GPU/D3D12",
+                     "MB of released texture resources kept for reuse by new textures of the same size and format "
+                     "(0 = release at once)");
 
 namespace rex::graphics::d3d12 {
+
+namespace {
+uint64_t RecycleKey(const D3D12_RESOURCE_DESC& d) {
+  uint64_t h = uint64_t(d.Format) | (uint64_t(d.Dimension) << 8) | (uint64_t(d.MipLevels) << 12);
+  h ^= (uint64_t(d.Width) << 20) ^ (uint64_t(d.Height) << 40) ^ (uint64_t(d.DepthOrArraySize) << 54);
+  return h;
+}
+bool SameTextureDesc(const D3D12_RESOURCE_DESC& a, const D3D12_RESOURCE_DESC& b) {
+  return a.Format == b.Format && a.Dimension == b.Dimension && a.Width == b.Width && a.Height == b.Height &&
+         a.DepthOrArraySize == b.DepthOrArraySize && a.MipLevels == b.MipLevels && a.Flags == b.Flags &&
+         a.SampleDesc.Count == b.SampleDesc.Count && a.Layout == b.Layout;
+}
+}  // namespace
+
+void D3D12TextureCache::RecycleTextureResource(ID3D12Resource* resource, D3D12_RESOURCE_STATES state,
+                                               uint64_t bytes) {
+  const uint64_t limit = uint64_t(std::max(0, REXCVAR_GET(d3d12_texture_recycle_mb))) << 20;
+  if (!resource || bytes > limit) return;
+  while (recycled_texture_bytes_ + bytes > limit && !recycled_texture_resources_.empty()) {
+    auto it = recycled_texture_resources_.begin();
+    recycled_texture_bytes_ -= it->second.bytes;
+    recycled_texture_resources_.erase(it);
+    ++recycle_drops_;
+  }
+  recycled_texture_resources_.emplace(RecycleKey(resource->GetDesc()),
+                                      RecycledTextureResource{resource, state, bytes});
+  recycled_texture_bytes_ += bytes;
+}
+
+Microsoft::WRL::ComPtr<ID3D12Resource> D3D12TextureCache::TakeRecycledTextureResource(
+    const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES& state_out) {
+  Microsoft::WRL::ComPtr<ID3D12Resource> result;
+  auto range = recycled_texture_resources_.equal_range(RecycleKey(desc));
+  for (auto it = range.first; it != range.second; ++it) {
+    if (SameTextureDesc(it->second.resource->GetDesc(), desc)) {
+      result = std::move(it->second.resource);
+      state_out = it->second.state;
+      recycled_texture_bytes_ -= it->second.bytes;
+      recycled_texture_resources_.erase(it);
+      break;
+    }
+  }
+  if (result) {
+    ++recycle_hits_;
+  } else {
+    ++recycle_misses_;
+  }
+  static auto window = std::chrono::steady_clock::now();
+  const auto now = std::chrono::steady_clock::now();
+  if (now - window >= std::chrono::seconds(10)) {
+    window = now;
+    REXGPU_INFO("[tex-recycle] 10 s: {} new textures reused a resource, {} created, {} dropped; {:.0f} MB kept",
+                recycle_hits_, recycle_misses_, recycle_drops_, recycled_texture_bytes_ / 1048576.0);
+    recycle_hits_ = recycle_misses_ = recycle_drops_ = 0;
+  }
+  return result;
+}
 
 // Generated with `xb buildshaders`.
 namespace shaders {
@@ -1430,6 +1498,7 @@ D3D12TextureCache::D3D12Texture::~D3D12Texture() {
   for (const auto& descriptor_pair : srv_descriptors_) {
     d3d12_texture_cache.ReleaseTextureDescriptor(descriptor_pair.second);
   }
+  d3d12_texture_cache.RecycleTextureResource(resource_.Get(), resource_state_, GetHostMemoryUsage());
 }
 
 bool D3D12TextureCache::IsDecompressionNeeded(xenos::TextureFormat format, uint32_t width,
@@ -1551,7 +1620,11 @@ std::unique_ptr<TextureCache::Texture> D3D12TextureCache::CreateTexture(TextureK
   ID3D12Device* device = provider.GetDevice();
   // Assuming untiling will be the next operation.
   D3D12_RESOURCE_STATES resource_state = D3D12_RESOURCE_STATE_COPY_DEST;
-  Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+  Microsoft::WRL::ComPtr<ID3D12Resource> resource =
+      TakeRecycledTextureResource(desc, resource_state);
+  if (resource) {
+    return std::unique_ptr<Texture>(new D3D12Texture(*this, key, resource.Get(), resource_state));
+  }
   ::rex::graphics::d3d12::NoteResourceCreate("texture_cache.cpp:1552", 0);
   if (FAILED(device->CreateCommittedResource(&ui::d3d12::util::kHeapPropertiesDefault,
                                              provider.GetHeapFlagCreateNotZeroed(), &desc,

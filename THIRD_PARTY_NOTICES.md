@@ -16,7 +16,7 @@ from the game's files are made on the user's machine from their own copy and are
 | [bo2-360-nx](https://github.com/AlvaroEPena/bo2-360-nx) by AlvaroEPena | The starting point: the approach, its modified ReXGlue SDK (`sdk/`), build and inspection tools | GPL-3.0 |
 | [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) v0.10.0 (commit `c94f5eb`) by Tom Clay, with portions from [Xenia](https://xenia.jp) (Ben Vanik and the Xenia contributors) | `sdk/`: code generator, Xbox 360 kernel and runtime, GPU command processing. See `sdk/README.md` for which files are the official release and which are changed | BSD-3-Clause (`sdk/LICENSE`) |
 | [LucioXerus/rexglue-sdk](https://github.com/LucioXerus/rexglue-sdk) (commit `6489f23`) | Per-frame vertex buffer residency reset and hot-vertex streaming in `sdk/src/graphics` (marked in the code) | BSD-3-Clause (`sdk/LICENSE`) |
-| [LucioXerus/bo1-recomp](https://github.com/LucioXerus/bo1-recomp) | The frame-pacing approach in `zm/src/bo1zm_framerate.cpp` (marked in the code) | MIT |
+| [LucioXerus/bo1-recomp](https://github.com/LucioXerus/bo1-recomp) | The frame-pacing approach in `common/bo1_frame_limiter.h` (marked in the code) | MIT |
 
 Parts of `zm/`, `mp/` and `tools/` are derived from GPL-3.0 code, so GPL-3.0 applies to them in any case. The upstream
 code in `sdk/` keeps its BSD-3-Clause license (`sdk/LICENSE`).

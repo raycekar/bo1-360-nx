@@ -14,6 +14,7 @@ include(generated/rexglue.cmake)
 set(BO1MP_SOURCES
     src/main.cpp
     src/bo1mp_local_players.cpp
+    src/bo1mp_framerate.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../common/bo1_online.cpp
 )
 

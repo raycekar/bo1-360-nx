@@ -404,6 +404,11 @@ class D3D12TextureCache final : public TextureCache {
                                          bool is_signed, uint32_t host_swizzle);
   void ReleaseTextureDescriptor(uint32_t descriptor_index);
   D3D12_CPU_DESCRIPTOR_HANDLE GetTextureDescriptorCPUHandle(uint32_t descriptor_index) const;
+  // Keeps the resource of a destroyed texture (no longer used by the GPU) for a later texture with the same
+  // description, instead of releasing it (d3d12_texture_recycle_mb).
+  void RecycleTextureResource(ID3D12Resource* resource, D3D12_RESOURCE_STATES state, uint64_t bytes);
+  Microsoft::WRL::ComPtr<ID3D12Resource> TakeRecycledTextureResource(const D3D12_RESOURCE_DESC& desc,
+                                                                     D3D12_RESOURCE_STATES& state_out);
 
   size_t GetScaledResolveBufferCount() const {
     assert_true(IsDrawResolutionScaled());
@@ -466,6 +471,15 @@ class D3D12TextureCache final : public TextureCache {
   uint32_t srv_descriptor_cache_allocated_;
   // Indices of cached descriptors used by deleted textures, for reuse.
   std::vector<uint32_t> srv_descriptor_cache_free_;
+
+  struct RecycledTextureResource {
+    Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+    D3D12_RESOURCE_STATES state;
+    uint64_t bytes;
+  };
+  std::unordered_multimap<uint64_t, RecycledTextureResource> recycled_texture_resources_;
+  uint64_t recycled_texture_bytes_ = 0;
+  uint32_t recycle_hits_ = 0, recycle_misses_ = 0, recycle_drops_ = 0;
 
   enum class NullSRVDescriptorIndex {
     k2DArray,

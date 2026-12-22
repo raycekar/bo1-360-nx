@@ -37,6 +37,7 @@
 #include <rex/types.h>
 #include <rex/runtime.h>
 #include <rex/system/export_resolver.h>
+#include <rex/system/guest_swap_hook.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xtypes.h>
 #include <rex/system/thread_state.h>
@@ -866,6 +867,8 @@ static void CountGuestFrame() {
   }
 }
 
+static std::atomic<rex::system::GuestSwapHook> g_guest_swap_hook{nullptr};
+
 void VdSwap_entry(mapped_void buffer_ptr,      // ptr into primary ringbuffer
                   mapped_void fetch_ptr,       // frontbuffer Direct3D 9 texture header fetch
                   mapped_void unk2,            // system writeback ptr
@@ -874,6 +877,7 @@ void VdSwap_entry(mapped_void buffer_ptr,      // ptr into primary ringbuffer
                   mapped_u32 frontbuffer_ptr,  // ptr to frontbuffer address
                   mapped_u32 texture_format_ptr, mapped_u32 color_space_ptr, mapped_u32 width,
                   mapped_u32 height) {
+  if (auto hook = g_guest_swap_hook.load(std::memory_order_acquire)) hook();
   CountGuestFrame();
   // All of these parameters are REQUIRED.
   assert(buffer_ptr);
@@ -982,6 +986,10 @@ void RegisterVideoExports(rex::runtime::ExportResolver* export_resolver,
 }
 
 }  // namespace rex::kernel::xboxkrnl
+
+void rex::system::SetGuestSwapHook(GuestSwapHook hook) {
+  rex::kernel::xboxkrnl::g_guest_swap_hook.store(hook, std::memory_order_release);
+}
 
 REX_EXPORT(__imp__VdGetCurrentDisplayGamma, rex::kernel::xboxkrnl::VdGetCurrentDisplayGamma_entry)
 REX_EXPORT(__imp__VdGetCurrentDisplayInformation,

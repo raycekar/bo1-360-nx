@@ -4,8 +4,8 @@
 
 - **Zombies** (`zm/`, TU11 `default.xex`): every map plays; solo a steady 60 fps. **Split screen for 3 and 4 players
   works** (the 360 allowed 2). 4 players on an RTX 3060 laptop / Ryzen 7 5800H: Kino, Nacht, Verruckt, Der Riese,
-  Moon and Shangri-La 58-60 fps; Five 55-58; Shi No Numa 52-53; Ascension 38-42; Call of the Dead 31-34.
-- **Multiplayer** (`mp/`, `default_mp.xex`): plays; solo 58-60 fps, 4-player split screen ~25 fps.
+  Moon and Shangri-La 58-60 fps; Five 55-58; Shi No Numa 52-53; Ascension 38-42; Call of the Dead 35-36.
+- **Multiplayer** (`mp/`, `default_mp.xex`): plays; solo a steady 60 fps, 4-player split screen 43-46 fps (Array).
 - **Campaign**: out of scope for now.
 - **System Link** works: two copies on one PC share a lobby for minutes and play a match together. Two PCs on a LAN
   and internet play with a join code are in, not yet tested.

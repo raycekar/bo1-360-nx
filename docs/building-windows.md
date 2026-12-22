@@ -60,7 +60,7 @@ Pipe commands (`raw ...`):
 
 Test scripts in `tools\win\tests\`: `zm_solo_kino.txt` (launch to a Kino match), `zm_move_shoot.txt`, `zm_3p_kino.txt`,
 `zm_4p_kino.txt`, `zm_systemlink.txt`, `mp_split.txt`, and PowerShell drivers `measure_4p.ps1` (4-player frame
-rate on Kino), `measure_4p_maps.ps1` (4-player frame rate on any maps, intro movies skipped), `zm_map_tour.ps1`
+rate on Kino), `measure_4p_maps.ps1` (4-player frame rate on any maps, intro movies skipped), `measure_mp.ps1` (Multiplayer split screen on Array), `zm_map_tour.ps1`
 (every Zombies map, god mode, 5 frames each), `zm_link_two.ps1` (two copies over System Link on one PC, then a match)
 and `zm_link_big.ps1` (the same with several local players per copy; `-HoldS 240` stays in the lobby 4 minutes).
 

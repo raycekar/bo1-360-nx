@@ -36,6 +36,8 @@ RTX 3060 Laptop, Windows 11, 1280x720 windowed.
 | `shared_memory_invalidation_pages` | 64 | Pages marked stale around a CPU write to GPU-used memory (keep 64 for BO1) |
 | `bo1zm_frame_pacing` | port | port = precise 60 fps limiter at the start of Com_Frame, game `r_vsync` kept at 0; console = the game's own `r_vsync` (uneven under emulation) |
 | `bo1zm_target_fps` | 60 | Limiter rate (30-240) |
+| `bo1mp_frame_pacing`, `bo1mp_target_fps` | port, 60 | Multiplayer: the same limiter, run at every guest VdSwap (SDK `SetGuestSwapHook`); r_vsync kept at 0 through its dvar_t (pointer in the global 0x8449D48C, TU11) |
+| `d3d12_texture_recycle_mb` | 512 | Released texture resources kept for new textures of the same size and format (BO1 streams textures through a fixed pool; 4P Multiplayer created ~500 textures/s). 0 = release at once |
 | `d3d12_vertex_upload_index_window` | true | Upload only the vertex range a draw's indices use from large vertex buffers (4P Kino 55 -> 60 fps); false if models ever look wrong |
 | `shared_memory_stream_hot_vertices` | true | Vertex buffers up to 256 KB in pages the CPU rewrites every frame are copied per draw instead of re-protected (`[stream]` log line) |
 
@@ -65,6 +67,15 @@ Kino 59-60, Nacht 60, Verruckt 59-60, Der Riese 59-60, Moon 58-60, Shangri-La 58
 Ascension 38-42, Call of the Dead 31-34 fps. No crashes; all four views drawn on every map. On Call of the Dead t3 is
 still ~90 % busy with no single hot spot (UpdateBindings 6 %, NtProtectVirtualMemory 5 %, IssueDraw 4 %, texture
 lookups, render-target transfers): it is the same per-draw cost as Kino with about twice the work per frame.
+
+Multiplayer 4-player, 2026-12-21 (`tools/win/tests/measure_mp.ps1 -Pads 4`, Array TDM): ~25 fps before; 27-33 with
+the Zombies GPU changes; **43-46** with `d3d12_texture_recycle_mb`. The GPU thread spent ~14 % in driver allocation
+calls (NtGdiDdDDICreateAllocation / DestroyAllocation2): 2,000-6,000 textures created per 10 s, ordinary DXT map
+textures at new addresses as the game's image streaming refilled its pool for four views; raising the texture cache
+limits did not change it. With the recycle pool ~86 % of new textures reuse a resource. Remaining: GPU thread ~80 %,
+GPU ~65 %, main thread mostly spinning on its job queue. Zombies with the pool: Kino 4P 58-59 (unchanged, Kino never
+evicts), Call of the Dead 31-34 -> 35-36, Ascension unchanged. Solo Multiplayer with the limiter: 60.0 fps, spread
+0.00 ms (0.8 ms with the game's vsync).
 
 Frame pacing (approach from LucioXerus/bo1-recomp, MIT). The `[frames]` log line (`log_frame_stats`) now also gives
 the spread (standard deviation) of frame times and the frames more than 2 ms off 16.7 ms. Kino solo, 60 s each,
