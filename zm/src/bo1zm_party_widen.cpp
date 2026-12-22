@@ -9,6 +9,7 @@
 // Zombies has 4 and the Multiplayer build of the same engine has 18. All consoles in a lobby need the same value.
 // Found 2026-12-21: a 5th joiner got slot 4, past the table, and was removed at once.
 
+#include <bit>
 #include <cstring>
 
 #include <rex/cvar.h>
@@ -24,7 +25,7 @@ extern "C" uint32_t bo1zm_party_window[5] = {0, 0, 0, 0, 0};
 extern "C" int32_t bo1zm_party_slot_count = 4;
 extern "C" int32_t bo1zm_party_session_shift = 0;
 extern "C" int32_t bo1zm_party_sort_disp = -11128;  // 0x8364D488, relative to 0x83650000
-extern "C" int32_t bo1zm_party_shift[31] = {};      // new - old address of the tables below
+extern "C" int32_t bo1zm_party_shift[33] = {};      // new - old address of the tables below
 
 namespace {
 uint32_t Load32(const uint8_t* p) { uint32_t v; std::memcpy(&v, p, 4); return __builtin_bswap32(v); }
@@ -97,7 +98,7 @@ uint8_t* g_base = nullptr;
 // other inside a bigger struct, so a 5th entry would overwrite the next field. Table 0 is not static, see below.
 struct Table { uint32_t address, stride; };
 constexpr uint32_t kSvs = 0x83585780, kSnapInfo = 0x83602700, kMatchInfo = 0x82BBD470;
-constexpr int kTableCount = 31;
+constexpr int kTableCount = 33;
 constexpr Table kTables[kTableCount] = {
     {0, 1536},                  // 0: client info in the client's game state
     {0x82DAA268 + 80, 1536},    // 1: client info, server
@@ -118,6 +119,8 @@ constexpr Table kTables[kTableCount] = {
     {0x827D9CF8, 16},           // 28: fading of the names over players' heads (the list of names to draw follows)
     {kSvs + 69836, 4},          // 29: buffers of past zombie states, one per client
     {0, 0},                     // 30: the snapshot worker's copy of 29 (reads 29 itself)
+    {0x836E069C, 8},            // 31: scores sorted for the screen (client number, score)
+    {0, 0},                     // 32: see kScoreList
 };
 // Client game state: one block per local player, allocated for each map, pointer at kCgPointer. The moved client info
 // tables keep the same distance from each other, so one shift serves all of them.
@@ -128,7 +131,15 @@ constexpr uint32_t kCgSnapPlayers = 56 + 278072, kSnapSize = 283008, kSnapGap = 
 // 27: the client's copies of dead players' info, indexed by entity number. The game numbers entities 0-3 players, 4-7
 // bodies, 8 and up the rest; with more players the bodies move up, their table stays.
 constexpr int kSnapPlayers = 26, kBodies = 27;
+// 32: the client's list of players by score, in the same block; an entry of <slots> (the game: 4) means nobody.
+constexpr int kScoreList = 32;
+constexpr uint32_t kCgScoreList = 695080, kScoreListGap = 18 * kClientInfoSize;
 uint32_t g_client_info = 0;
+
+void ClearScoreList(uint32_t local_client, uint32_t from) {
+  for (uint32_t i = from; i < uint32_t(bo1zm_party_slot_count); ++i)
+    Store32(g_base + g_client_info + kScoreListGap + local_client * kCgSize + 4 * i, uint32_t(bo1zm_party_slot_count));
+}
 
 // A clear that covers a whole old table empties the new one.
 void ClearTables(const uint8_t* d, size_t n) {
@@ -141,7 +152,9 @@ void ClearTables(const uint8_t* d, size_t n) {
   if (!cg) return;
   bo1zm_party_shift[0] = int32_t(g_client_info - (cg + kCgClientInfo));  // the game clears the block right after allocating it
   bo1zm_party_shift[kSnapPlayers] = int32_t(g_client_info + kSnapGap - (cg + kCgSnapPlayers));
+  bo1zm_party_shift[kScoreList] = int32_t(g_client_info + kScoreListGap - (cg + kCgScoreList));
   for (uint32_t i = 0; i < 4; ++i) {
+    if (covers(cg + i * kCgSize + kCgScoreList, 16)) ClearScoreList(i, 0);
     if (covers(cg + i * kCgSize + kCgClientInfo, 4 * kClientInfoSize))
       std::memset(g_base + g_client_info + i * kCgSize, 0, size_t(kClientInfoSize) * bo1zm_party_slot_count);
   }
@@ -214,7 +227,7 @@ void SetupPartyWiden() {
   uint32_t total = 0, offset[kTableCount] = {};
   for (int i = 1; i < kTableCount; ++i) { offset[i] = total; total += (kTables[i].stride * slots + 127) & ~127u; }
   const uint32_t block = memory->SystemHeapAlloc(total, 128);
-  static_assert(18 * kClientInfoSize <= kSnapGap);
+  static_assert(kScoreListGap + 18 * 4 <= kSnapGap);
   const uint32_t client_size = 3 * kCgSize + kSnapGap + kSnapSize + slots * 208;
   const uint32_t client_info = memory->SystemHeapAlloc(client_size, 128);
   if (!block || !client_info) {
@@ -269,4 +282,29 @@ REX_HOOK_RAW(sub_82269A88) {  // end of a map: resets the 4 players' movement st
     std::memcpy(p + 736, first + 736, 5);
   });
   __imp__sub_82269A88(ctx, base);
+}
+
+// Adds up the client's list of players by score. The game empties 4 entries before it fills the list for a snapshot;
+// the ones past those are emptied here, after use.
+REX_EXTERN(__imp__sub_8240D1F0);
+REX_HOOK_RAW(sub_8240D1F0) {
+  const uint32_t local_client = ctx.r3.u32;
+  __imp__sub_8240D1F0(ctx, base);
+  if (g_client_info && local_client < 4) ClearScoreList(local_client, kGameSlots);
+}
+
+// Draws the score list, from the bottom row up. A split-screen view has room for 6 rows above its place; with more
+// players the list starts lower (there is room for 2 rows before the ammo counter).
+REX_EXTERN(__imp__sub_82405DD0);  // r3 local client, r5 rectangle (x, y, w, h)
+REX_HOOK_RAW(sub_82405DD0) {
+  constexpr uint32_t kScoreRows = 695004, kPlayersOnScreen = 0x836186B0;  // rows; dvar splitscreen_playerCount
+  constexpr float kRowHeight = 40.0f;
+  const uint32_t local_client = ctx.r3.u32, y_address = ctx.r5.u32 + 4;
+  const uint32_t cg = Load32(base + kCgPointer), dvar = Load32(base + kPlayersOnScreen);
+  const uint32_t rows = cg && local_client < 4 ? Load32(base + cg + local_client * kCgSize + kScoreRows) : 0;
+  if (bo1zm_party_slot_count <= 4 || rows <= 6 || !dvar || Load32(base + dvar + 24) < 2) return __imp__sub_82405DD0(ctx, base);
+  const uint32_t old_y = Load32(base + y_address);
+  Store32(base + y_address, std::bit_cast<uint32_t>(std::bit_cast<float>(old_y) + kRowHeight * float(rows < 8 ? rows - 6 : 2)));
+  __imp__sub_82405DD0(ctx, base);
+  Store32(base + y_address, old_y);
 }

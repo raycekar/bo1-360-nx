@@ -7,6 +7,7 @@
 // Patches (each behind a setting):
 //   bo1zm_splitscreen_fog = false: maps/_utility::set_splitscreen_fog() returns at once, so split screen keeps the
 //   map's own fog and draw distance (the 360 pulled the fog in to 350..2986 units and culled at 10000 to save GPU).
+//   bo1zm_max_clients > 4: start points and starting score for players past the 4th.
 
 #include <algorithm>
 #include <cstring>
@@ -22,6 +23,8 @@ REXCVAR_DEFINE_BOOL(bo1zm_splitscreen_fog, true, "BO1",
 
 REXCVAR_DEFINE_BOOL(bo1zm_god, false, "BO1 cheats",
                     "God mode: players take no damage (also on the in-game PC PORT SETTINGS page)");
+
+extern "C" int32_t bo1zm_party_slot_count;  // bo1zm_party_widen.cpp
 
 namespace {
 
@@ -74,7 +77,7 @@ bool InsertCompacting(char* text, size_t len, size_t at, std::string_view code) 
   std::string_view all(text, len);
   size_t end = at;
   std::string patched;
-  for (size_t window : {1200u, 2400u, 4000u}) {  // the smallest stretch that makes room
+  for (size_t window : {1200u, 2400u, 4000u, 12000u}) {  // the smallest stretch that makes room
     end = std::min(len, at + window);
     while (end > at && text[end - 1] != '\n') --end;
     if (end <= at) return false;
@@ -128,6 +131,26 @@ void PatchInfiniteAmmo(char* text, size_t len) {
     REXLOG_WARN("bo1zm: no room in player_monitor_travel_dist for the infinite ammo check");
 }
 
+// More than 4 players: maps have 4 start points. The others start halfway between two of those (the game then moves the
+// point to the floor), and get the 500 points the score table has for 1 to 4 players instead of its fallback, 3000.
+void PatchMorePlayers(char* text, size_t len) {
+  std::string_view all(text, len);
+  const size_t def = all.find("\ncoop_player_spawn_placement()");
+  const size_t at = def == std::string_view::npos ? def : all.find("temp_ent", def);
+  constexpr std::string_view kCode =
+      "for(i=structs.size;i>3&&i<18;i++){k=i%4;a=k-2;b=k;if(k<2){a=k*2;b=a+1;}s=SpawnStruct();"
+      "s.origin=(structs[a].origin+structs[b].origin)*0.5;s.angles=structs[a].angles;structs[i]=s;}";
+  if (at != std::string_view::npos && at - def < 400 && InsertCompacting(text, len, at, kCode))
+    REXLOG_INFO("bo1zm: start points for more than 4 players added");
+  else
+    REXLOG_WARN("bo1zm: start points for more than 4 players not added");
+  int scores = 0;
+  constexpr std::string_view kScore = "\"zombie_score_start_\"+players.size+\"p\"";
+  for (size_t p = all.find(kScore); p != std::string_view::npos; p = all.find(kScore, p + 1))
+    scores += PatchAfter(text, len, p, 60, "3000", "500");
+  REXLOG_INFO("bo1zm: starting score for more than 4 players set in {} places", scores);
+}
+
 void PatchSplitscreenFog(char* text, size_t len) {
   std::string_view all(text, len);
   const size_t def = all.find("\nset_splitscreen_fog(");
@@ -154,5 +177,6 @@ REX_HOOK_RAW(sub_824267F0) {  // Scr_AddSourceBuffer
   if (name == "maps/_zombiemode" || name == "maps\\_zombiemode") {
     PatchGodMode(text, len);
     PatchInfiniteAmmo(text, len);
+    if (bo1zm_party_slot_count > 4) PatchMorePlayers(text, len);
   }
 }

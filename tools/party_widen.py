@@ -137,6 +137,13 @@ def patch_site(code, kind, asm):
         n = re.search(r'\d+(?=\(r\d+\)$|$)', asm).group()
         new, k = re.subn(rf'((?:ctx\.)?r\d+)\.(u32|s64) \+ {n}(?=[;),])', rf'\1.\2 + {n} + bo1zm_party_ci(\1.u32)', code, count=1)
         if k: return new
+    elif kind[0] == 'R' and kind[1:].isdigit():  # the result is an address part of a moved table: add its shift to it
+        d = re.match(r'\w+ (r\d+),', asm).group(1)
+        new, k = re.subn(rf'((?:ctx\.)?{d})(\.u64 = [^;]*;)', rf'\1\2 \1.u64 = uint32_t(\1.u32 + bo1zm_party_shift[{kind[1:]}]);', code, count=1)
+        if k: return new
+    elif kind == 'BITS':  # width of a player number in network messages: 2 bits hold 4 players, Multiplayer sends 5
+        new, k = re.subn(r' = 2;', ' = bo1zm_party_slot_count > 4 ? 5 : 2;', code, count=1)
+        if k: return new
     elif kind == 'L4':  # rlwinm rD,rS,2,0,29: local player x 4 (players) + player number
         d, src = re.match(r'rlwinm (r\d+),(r\d+),2,0,29$', asm).groups()
         new, k = re.subn(rf'((?:ctx\.)?{d}\.u64) = .*?((?:ctx\.)?{src})\.u32.*;', r'\1 = uint64_t(\2.u32) * bo1zm_party_slot_count;', code, count=1)

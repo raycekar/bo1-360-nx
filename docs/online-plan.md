@@ -102,9 +102,9 @@ How it works:
 Known gaps:
 
 - 2026-12-22, two copies on one PC, Kino der Toten: 4+1 and 4+4 players start and ran for over 2 minutes with zombies and god mode. Not tested: two PCs, dying and respawning, a second match in a row, other maps, more than 8 players.
-- Score list on screen: with 8 players some rows are missing, and the joining copy shows 0 for others.
-- Players 5-8 all start at the same place in Kino's theater instead of the lobby (probably because the map has 4 starting points).
-- In some System Link runs the host's views 2-4 showed a frozen menu picture instead of the game (also with 3+1 players and the default setting). Not seen since the test scripts skip the intro movies; cause unknown.
+- Player numbers in network messages were 2 bits wide (0-3), so player 5 arrived as player 1; now 5 bits as in Multiplayer (sites `BITS`). All consoles need the same `bo1zm_max_clients`.
+- Maps have 4 start points and a starting score for 1-4 players. `PatchMorePlayers` (zm/src/bo1zm_script_patch.cpp) adds points halfway between two of them and the usual 500 points. Checked on Kino only.
+- Often in System Link matches the host's views 2-4 show a frozen menu picture instead of the game (HUD is fine; also with 3+1 players and the default setting; settings are the same as in a good run). Cause unknown.
 - A weapon in split-screen views 3-4 is sometimes black, also offline with the default setting.
 - Left at 4: team grouping (823ED090, 823E87D0, 823EDCD8; Zombies has no teams), the vote list (823F63D0), session leave lists (82462C10, 82462F10, 82462DD0), statistics (8245D6B8, 8246F418).
 - 2026-12-21: two copies crashed once in the lobby (null read, frame 0x8260E410, lr 0x824EA94C). Not seen again, cause unknown.
