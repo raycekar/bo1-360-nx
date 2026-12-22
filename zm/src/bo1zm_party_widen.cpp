@@ -9,6 +9,9 @@
 // Zombies has 4 and the Multiplayer build of the same engine has 18. All consoles in a lobby need the same value.
 // Found 2026-12-21: a 5th joiner got slot 4, past the table, and was removed at once.
 
+#include <mutex>
+#include <map>
+#include <array>
 #include <bit>
 #include <cstring>
 
@@ -81,6 +84,49 @@ REX_HOOK_RAW(sub_823ED6B0) {  // forget member r4 in everyone's mask
   __imp__sub_823ED6B0(ctx, base);
   bo1zm_party_clear(base, party, 4884, 2, member < 32 ? 1u << member : 0);
 }
+
+// Updates a player's (r3: entity, first word its number) model controllers, with a timer per player kept at +20 in the
+// block that thread slot 4 points to (one on the server, one per local view). The list has room for 4; the functions for
+// player models follow, so players 5 and up cleared those and the game called address 0 (always on Moon). They get their
+// timers here instead: the function sees a block pointer that makes its timer a word on the stack.
+REX_EXTERN(__imp__sub_8211F640);
+REX_HOOK_RAW(sub_8211F640) {
+  const uint32_t player = Load32(base + ctx.r3.u32);
+  if (player < 4 || player >= 64) return __imp__sub_8211F640(ctx, base);
+  static std::mutex mutex;
+  static std::map<uint32_t, std::array<uint32_t, 64>> timers;  // by block
+  uint8_t* slot = base + Load32(base + ctx.r13.u32) + 4;
+  const uint32_t block = Load32(slot);
+  uint32_t* timer;
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    timer = &timers[block][player];  // stays valid, map nodes don't move
+  }
+  const uint64_t stack = ctx.r1.u64;
+  ctx.r1.u64 = stack - 128;
+  const uint32_t word = ctx.r1.u32 + 64;
+  Store32(base + word, *timer);
+  Store32(slot, word - 4 * (player + 5));
+  __imp__sub_8211F640(ctx, base);
+  Store32(slot, block);
+  *timer = Load32(base + word);
+  ctx.r1.u64 = stack;
+}
+
+// Inverse kinematics (feet on uneven ground): the state of the character with number r3, found or new. Players 1 to 4
+// have one each; the game takes any higher number for a zombie, so players 5 and up shared the states of others and two
+// threads worked on one state at a time (crash on Moon). They go without: every caller handles "no state".
+#define NO_IK_HOOK(addr)                                                      \
+  REX_EXTERN(__imp__sub_##addr);                                              \
+  REX_HOOK_RAW(sub_##addr) {                                                  \
+    if (ctx.r3.u32 >= 4 && ctx.r3.u32 < uint32_t(bo1zm_party_slot_count)) {   \
+      ctx.r3.u64 = 0;                                                         \
+      return;                                                                 \
+    }                                                                         \
+    __imp__sub_##addr(ctx, base);                                             \
+  }
+NO_IK_HOOK(82388110)
+NO_IK_HOOK(82387A88)
 
 REX_EXTERN(__imp__sub_824619C0);
 REX_HOOK_RAW(sub_824619C0) {  // free session slots

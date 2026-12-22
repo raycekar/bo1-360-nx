@@ -101,10 +101,30 @@ How it works:
 
 Known gaps:
 
-- 2026-12-22, two copies on one PC, Kino der Toten: 4+1 and 4+4 players start and ran for over 2 minutes with zombies and god mode. Not tested: two PCs, dying and respawning, a second match in a row, other maps, more than 8 players.
+- 2026-12-22, two copies on one PC, Kino der Toten: 4+1 and 4+4 players start and ran for over 2 minutes with zombies and god mode. Not tested: two PCs, dying and respawning, a second match in a row, more than 8 players.
 - Player numbers in network messages were 2 bits wide (0-3), so player 5 arrived as player 1; now 5 bits as in Multiplayer (sites `BITS`). All consoles need the same `bo1zm_max_clients`.
-- Maps have 4 start points and a starting score for 1-4 players. `PatchMorePlayers` (zm/src/bo1zm_script_patch.cpp) adds points halfway between two of them and the usual 500 points. Checked on Kino only.
-- Often in System Link matches the host's views 2-4 show a frozen menu picture instead of the game (HUD is fine; also with 3+1 players and the default setting; settings are the same as in a good run). Cause unknown.
-- A weapon in split-screen views 3-4 is sometimes black, also offline with the default setting.
+- Maps have 4 start points and a starting score for 1-4 players. `PatchMorePlayers` (zm/src/bo1zm_script_patch.cpp) fills up
+  the lists of start points in the shared script, before any map places its players (Shi No Numa and Verruckt do it with
+  their own functions): each new point is a short step from one of the map's, as far as a player fits, with a floor below.
+  Halfway between two points, the first version, was outside Shi No Numa and Verruckt. The score is the usual 500.
+- Players 5 and up also need (zm/src/bo1zm_party_widen.cpp, both found on Moon, which crashed within seconds, but in code
+  all maps use): their own timers for the model controllers (`sub_8211F640`; the 4-entry list lies right before the
+  functions for player models), and no inverse kinematics (`sub_82388110`, `sub_82387A88`; they got the states of zombies).
+  So their feet do not adapt to uneven ground.
+- 2026-12-22: 4+4 players start on all ten round-based maps, all inside the map (about 30 s of play each, Moon 90 s; god mode,
+  two copies on one PC, 20-44 fps per copy, slowest Call of the Dead). Dead Ops Arcade not tested.
+- Open: with two copies on one PC, some textures get a flat green, teal or blue tint, mostly in the joining copy (Moon,
+  Shangri-La, Verruckt, Five). On Moon it was mostly gone after a minute. Not seen with one copy on Moon. Cause unknown.
+- Fixed: views 2-4 stuck on a blurred menu picture (`d3d12_split_after_upload`, on by default). The quads that put the
+  views on the screen use the same shader as the lobby's blurred background. With a texture upload (compute) between
+  two draws of one pipeline in a command list, the NVIDIA driver (621.47) ran the later draw with the descriptor index
+  from the lobby, whatever the constant buffer had; probably a wrong shader specialization, seen only with two copies
+  running. Binding everything again or marking the index non-uniform didn't help; a new command list does (about 4 more
+  per frame at 4 views). Test: switch the setting live with `bo1ctl.py raw cvar d3d12_split_after_upload false`.
+- 4+4 players also checked on Der Riese (start points, scores). `zm_link_big.ps1 -HostCmd 'ui_mapname <map>',
+  'party_mapname <map>'` hosts another map.
+- Fixed: black weapons and characters. The CPU wrote the game's model lighting texture (512x256x4, 2 MB) between its
+  upload and the registration of its watch, so the old contents stayed. Such a texture now stays marked for reloading
+  (`TextureCache::Texture::MakeUpToDateAndWatch`, log line `[tex-late-write]`).
 - Left at 4: team grouping (823ED090, 823E87D0, 823EDCD8; Zombies has no teams), the vote list (823F63D0), session leave lists (82462C10, 82462F10, 82462DD0), statistics (8245D6B8, 8246F418).
 - 2026-12-21: two copies crashed once in the lobby (null read, frame 0x8260E410, lr 0x824EA94C). Not seen again, cause unknown.

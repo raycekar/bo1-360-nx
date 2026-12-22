@@ -77,7 +77,7 @@ bool InsertCompacting(char* text, size_t len, size_t at, std::string_view code) 
   std::string_view all(text, len);
   size_t end = at;
   std::string patched;
-  for (size_t window : {1200u, 2400u, 4000u, 12000u}) {  // the smallest stretch that makes room
+  for (size_t window : {1200u, 2400u, 4000u, 12000u, 24000u}) {  // the smallest stretch that makes room
     end = std::min(len, at + window);
     while (end > at && text[end - 1] != '\n') --end;
     if (end <= at) return false;
@@ -131,16 +131,41 @@ void PatchInfiniteAmmo(char* text, size_t len) {
     REXLOG_WARN("bo1zm: no room in player_monitor_travel_dist for the infinite ammo check");
 }
 
-// More than 4 players: maps have 4 start points. The others start halfway between two of those (the game then moves the
-// point to the floor), and get the 500 points the score table has for 1 to 4 players instead of its fallback, 3000.
+// More than 4 players: maps have 4 start points (on some in separate rooms). Fills the script array `structs` up to 18:
+// each other player starts up to 48 units from one of the map's points; of 8 directions, the one that ends farthest from
+// all points so far, as far as a player can move there and with a floor below.
+constexpr std::string_view kMoreStartPoints =
+    "for(i=structs.size;i>3&&i<18;i++){b=structs[i%4];s=SpawnStruct();s.angles=b.angles;s.origin=b.origin;"
+    "s.script_noteworthy=b.script_noteworthy;m=0;o=b.origin+(0,0,16);for(j=0;j<8;j++){"
+    "e=PlayerPhysicsTrace(o,o+AnglesToForward((0,j*45,0))*48);g=PlayerPhysicsTrace(e,e-(0,0,80));"
+    "if(g[2]<e[2]-75)continue;n=999;for(k=0;k<i;k++){d=Distance(e,structs[k].origin);if(d<n)n=d;}"
+    "if(n>m){m=n;s.origin=g;}}structs[i]=s;}";
+
+// Verruckt has two sides with 4 points each and puts players 1 and 2 on one, all others on the other: with this, 5 and 6
+// go with 1 and 2, 7 and 8 with 3 and 4, and so on. (Its points are filled up in PatchMorePlayers.)
+void PatchVerrucktSides(char* text, size_t len) {
+  std::string_view all(text, len);
+  const size_t def = all.find("\nspawn_point_override()");
+  size_t split = std::string_view::npos;
+  if (def != std::string_view::npos)
+    for (std::string_view test : {"i<2", "i < 2"}) split = std::min(split, all.find(test, def));
+  if (split != std::string_view::npos && split - def < 2000 && InsertCompacting(text, len, split + 1, "%4"))
+    REXLOG_INFO("bo1zm: Verruckt: more than 4 players split between both sides");
+  else
+    REXLOG_WARN("bo1zm: Verruckt: more than 4 players not split between both sides");
+}
+
+// Fills up the lists all maps take their start points from, before the map's (or the shared) function places the
+// players; also the 500 points the score table has for 1 to 4 players instead of its fallback, 3000.
 void PatchMorePlayers(char* text, size_t len) {
   std::string_view all(text, len);
-  const size_t def = all.find("\ncoop_player_spawn_placement()");
-  const size_t at = def == std::string_view::npos ? def : all.find("temp_ent", def);
-  constexpr std::string_view kCode =
-      "for(i=structs.size;i>3&&i<18;i++){k=i%4;a=k-2;b=k;if(k<2){a=k*2;b=a+1;}s=SpawnStruct();"
-      "s.origin=(structs[a].origin+structs[b].origin)*0.5;s.angles=structs[a].angles;structs[i]=s;}";
-  if (at != std::string_view::npos && at - def < 400 && InsertCompacting(text, len, at, kCode))
+  size_t at = all.find("[[level.Player_Spawn_func]]");
+  if (at != std::string_view::npos) at = all.rfind('\n', at);
+  const std::string code =
+      "for(q=0;q<3;q++){y=\"targetname\";z=\"initial_spawn_points\";if(q){y=\"script_noteworthy\";z=\"north_spawn\";}"
+      "if(q>1)z=\"south_spawn\";structs=getstructarray(z,y);" + std::string(kMoreStartPoints) +
+      "if(structs.size>4)level.struct_class_names[y][z]=structs;}";
+  if (at != std::string_view::npos && InsertCompacting(text, len, at + 1, code))
     REXLOG_INFO("bo1zm: start points for more than 4 players added");
   else
     REXLOG_WARN("bo1zm: start points for more than 4 players not added");
@@ -179,4 +204,6 @@ REX_HOOK_RAW(sub_824267F0) {  // Scr_AddSourceBuffer
     PatchInfiniteAmmo(text, len);
     if (bo1zm_party_slot_count > 4) PatchMorePlayers(text, len);
   }
+  if (bo1zm_party_slot_count > 4 && (name == "maps/zombie_cod5_asylum" || name == "maps\\zombie_cod5_asylum"))
+    PatchVerrucktSides(text, len);
 }
