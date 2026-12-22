@@ -1,59 +1,60 @@
 # bo1-360-nx
 
-**Call of Duty: Black Ops (Xbox 360, Title Update 11), statically recompiled for Windows PC.**
-Focus: Zombies with **four-player local split screen**, and Multiplayer. Campaign is out of scope for now.
+Call of Duty: Black Ops (Xbox 360, Title Update 11), statically recompiled for Windows PC: Zombies (with up to four
+players in split screen) and Multiplayer.
 
 > [!IMPORTANT]
-> **No game data is included, and none ever will be.** You need your own Xbox 360 copy of Black Ops, its Title
-> Update 11 and (optionally) your DLC packs. Everything game-derived is built on your machine from your files.
+> **No game data is included.** You need your own Xbox 360 disc image of Black Ops, its Title Update 11 package and
+> (optionally) your DLC packages. Everything game-derived is made on your machine from your files and stays there.
 
-## Status
+## What you need
 
-- **Zombies** (`zm/`, TU11 `default.xex`): every map plays; solo a steady 60 fps. **Split screen for 3 and 4 players
-  works** (the 360 allowed 2). 4 players on an RTX 3060 laptop / Ryzen 7 5800H: Kino, Nacht, Verruckt, Der Riese,
-  Moon and Shangri-La 58-60 fps; Five 55-58; Shi No Numa 52-53; Ascension 38-42; Call of the Dead 31-34.
-- **Multiplayer** (`mp/`, `default_mp.xex`): plays; solo 58-60 fps, 4-player split screen ~25 fps.
-- **System Link** works: two copies on one PC share a lobby for minutes and play a match together. Two PCs on a LAN
-  and internet play with a join code are in, not yet tested.
-- **Port extras**: graphics presets (lowest to ultra), god mode, "BUILDING SHADERS" text. Zombies: Options >
-  PC PORT SETTINGS in the game's own menus: graphics preset (main menu and in a match, kept), and in a match (pause >
-  Options) god mode, infinite ammo, field of view, move speed, jump height, unlimited sprint, third person (per game).
+- **Windows 10/11 x64** to build and play, with a DirectX 12 GPU and the Microsoft Visual C++ 2015-2022 x64 runtime.
+- **Linux x86-64 or WSL** for the code generator (it does not run on Windows yet).
+- **Python 3** with `capstone` (`pip install capstone`) for the extraction tools.
+- **LLVM/Clang 20 or newer, CMake 4.x and Ninja**, plus the MSVC CRT and Windows SDK laid out with `xwin`
+  (you accept Microsoft's license). Exact versions and the `xwin` steps: [docs/building.md](docs/building.md#tools).
 
-Details, settings and findings: [docs/pc-port-notes.md](docs/pc-port-notes.md). Research:
-[docs/4p-zombies-research.md](docs/4p-zombies-research.md).
+## Folder layout
 
-Building: [docs/building-windows.md](docs/building-windows.md) (native Windows) or [docs/building.md](docs/building.md)
-(Linux cross-build).
+```
+<game>\                 the PC game folder: game\  update\  user\  (+ bo1zm.exe, bo1mp.exe after -Deploy)
+<game>\dev\             "<dev>"
+<dev>\bo1-360-nx\       this repo
+<dev>\work\             load_tu11\ (default.xex, default_mp.xex + TU11 patches): game-derived, never committed
+<dev>\tools\            llvm\  cmake\  ninja.exe  xwin-sdk\
+```
 
-## Playing
+## Steps
 
-- Build it from your own game files ([docs/building-windows.md](docs/building-windows.md)), then run `bo1zm.exe`
-  (Zombies) or `bo1mp.exe` (Multiplayer). The menus switch between them.
-- Settings go in `bo1zm.toml` / `bo1mp.toml` next to the exe (a commented template is in `tools/pc/`), or on the
-  command line as `--name=value`. The full list: [docs/pc-port-notes.md](docs/pc-port-notes.md).
-- Controllers 1-4 are players 1-4; keyboard and mouse are player 1. Players 2-4 press A in the split-screen lobby (pick the map first:
-  changing it drops the players who joined).
-- The first start builds shaders ("BUILDING SHADERS" at the top); short hitches then are normal and go away.
-- **System Link, two PCs on one network**: each PC uses its own copy and its own `user\` folder (the folder holds a
-  random console id made on first start; do not copy it between PCs). Allow the exe through the firewall when
-  Windows asks. One player picks System Link > Create Game, the other System Link > Join Game.
-- **Internet** (not yet tested): the host sets `bo1_online = "host"` and reads the join code from the window at the top
-  left; the other player sets `bo1_online = "XXXX-XXXX"`. Then both use System Link as above.
-- **Two copies on one PC** (testing): give them different addresses and user folders, for example
-  `--net_lan_address=127.0.0.3` and `--net_lan_address=127.0.0.2 --user_data_root=<game>/user2`, both with
-  `--net_system_link_peers=127.0.0.2,127.0.0.3`. Never 127.0.0.1. `tools/win/tests/zm_link_big.ps1` does this.
+1. **Extract your game files** into `<game>`:
+   ```
+   python tools/xiso_extract.py <disc.iso> <game>/game
+   python tools/inspect/stfs_extract.py <TU11 package> --out <game>/update
+   python tools/install_dlc.py <folder of DLC packages> --out <game>/user --multiplayer   # optional DLC
+   ```
+   Copy `default.xex`, `default_mp.xex` and TU11's `.xexp` patches into `<dev>/work/load_tu11`.
+2. **Build the host tools** (Linux/WSL): `tools/build_host_linux.sh` (the code generator `rexglue` and `xexdump`).
+3. **Generate the C++** (Linux/WSL): `zm/codegen.sh` (Zombies) and `mp/codegen.sh` (Multiplayer). Output:
+   `zm/generated/` and `mp/generated/`, ignored by git.
+4. **Build on Windows** (PowerShell, from the repo):
+   ```
+   .\tools\win\build.ps1 zm -Deploy
+   .\tools\win\build.ps1 mp -Deploy
+   ```
+   A full build takes a few minutes; `-Deploy` copies the exe and DLLs into `<game>`. Options: `-Jobs N`,
+   `-March x86-64-v2` (CPUs without AVX2), `-Reconfigure`, `-Game <folder>`.
+5. **Run** `<game>\bo1zm.exe` (Zombies) or `<game>\bo1mp.exe` (Multiplayer). Settings go in `bo1zm.toml` /
+   `bo1mp.toml` beside the exe; a commented template is in `tools/pc/`.
 
-## Based on
+The whole build can also run on Linux as a cross-build: [docs/building.md](docs/building.md). Windows details and
+test tools: [docs/building-windows.md](docs/building-windows.md).
 
-- [bo2-360-nx](https://github.com/AlvaroEPena/bo2-360-nx) by AlvaroEPena: the approach, its modified ReXGlue SDK
-  (`sdk/`) and tools. GPL-3.0.
-- [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), built on [Xenia](https://github.com/xenia-project).
-- [LucioXerus/bo1-recomp](https://github.com/LucioXerus/bo1-recomp) and its SDK fork: the frame-pacing approach and
-  two vertex-upload changes (MIT / BSD-3-Clause, marked in the code).
+## More
 
-See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Call of Duty and Black Ops are trademarks of Activision
-Publishing, Inc. This project is not affiliated with or endorsed by Activision or Microsoft.
+Status, playing, System Link and credits: [docs/status.md](docs/status.md). Settings and findings:
+[docs/pc-port-notes.md](docs/pc-port-notes.md).
 
-## License
-
-GPL-3.0 ([LICENSE](LICENSE)).
+GPL-3.0 ([LICENSE](LICENSE)); third-party code and credits: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Call of Duty and Black Ops are trademarks of Activision Publishing, Inc. This project is not affiliated with or
+endorsed by Activision or Microsoft.
