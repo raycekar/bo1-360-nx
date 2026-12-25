@@ -69,7 +69,7 @@ if (-not (Test-Path "$Tools\xwin-sdk\sdk\include\um\windows.h")) {
   Write-Host '  downloading and unpacking the Microsoft files (several minutes)'
   Invoke-Tool 'Getting the Microsoft files' "$d\xwin-0.10.0-x86_64-pc-windows-msvc\xwin.exe" @(
     '--accept-license', '--log-level', 'warn', '--arch', 'x86_64', '--cache-dir', $XwinCache, '--sdk-version', '10.0.26100',
-    'splat', '--use-winsysroot-style', '--preserve-ms-arch-notation', '--disable-symlinks', '--include-debug-libs',
+    '--crt-version', '14.44.17.14', 'splat', '--use-winsysroot-style', '--preserve-ms-arch-notation', '--disable-symlinks', '--include-debug-libs',
     '--copy', '--output', $s)
   $crt = (Get-ChildItem "$s\VC\Tools\MSVC" -Directory | Select-Object -First 1).FullName
   $inc = (Get-ChildItem "$s\Windows Kits\10\Include" -Directory | Select-Object -First 1).FullName
