@@ -1,20 +1,28 @@
 # Building and testing on Windows
 
-The steps from nothing to a running game are in the [README](../README.md); this page has the details. Linux is not
-needed ([building.md](building.md) is the older cross-build from Linux).
+`setup.bat` ([README](../README.md)) does everything; this page is for working on the port. It runs these scripts in
+`tools\win\`, which also work one by one, in Windows PowerShell 5.1 or PowerShell 7:
+
+| Script | What it does |
+|---|---|
+| `setup.ps1` | all of it; skips what is done (`-CheckOnly`: only look at the game files) |
+| `get_tools.ps1` | portable Python 3.13.5, LLVM 23.1.5, CMake 4.4.5, Ninja 1.13.2, Windows SDK 10.0.26100 + CRT 14.44 |
+| `..\import_game.py` | finds the game files by content, checks their versions, lays out `game\`, `update\`, `user\` |
+| `codegen.ps1` | the SDK's libraries, the code generator, then `zm\generated\` and `mp\generated\` |
+| `build.ps1` | builds one game and copies it to the game folder |
 
 ## Layout
 
+`tools\win\layout.ps1` decides it. In a downloaded or cloned project everything is inside the project's folder:
+
 ```
-<game>\                   game\  update\  user\  logs\   (the PC game folder)
-<game>\bo1zm.exe ...      put here by build.ps1 -Deploy
-<game>\dev\               "<dev>"
-<dev>\bo1-360-nx\         this repo
-<dev>\work\load_tu11\    default.xex, default.xexp, default_mp.xex, default_mp.xexp (codegen.ps1 copies them from game\)
-<dev>\tools\              llvm\ (23.1.5)  cmake\ (4.4.5)  ninja.exe (1.13.2)  xwin-sdk\ (Windows SDK 10.0.26100, CRT 14.44)
-<dev>\out\build-win-host\        the code generator (rexglue.exe) and xexdump.exe
-<dev>\out\build-win-zm\, -mp\    build folders
+game_files\     your files (never changed)
+BlackOps\       the game: game\  update\  user\  logs\  bo1zm.exe  bo1mp.exe     "<game>" below
+build\          tools\  work\  out\  logs\ (one log per setup step)              "<dev>" below
 ```
+
+The older development layout is used when the repo is in a folder named `dev` that has `tools\llvm`: then `<dev>` is
+that folder and `<game>` is the folder above it. The test scripts in `tools\win\tests\` need this layout.
 
 ## Generate
 
