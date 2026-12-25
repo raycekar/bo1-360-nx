@@ -1,5 +1,7 @@
 # Building (Linux host, Windows output)
 
+On Windows use the [README](../README.md) instead: it needs no Linux. This is the older cross-build.
+
 Everything runs on a Linux x86-64 machine; the result runs on Windows x64. Paths assume the layout
 `<work>/bo1-360-nx` (this repo), `<work>/data`, `<work>/work`, `<work>/out`. Nothing game-derived goes into the repo.
 
