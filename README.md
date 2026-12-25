@@ -1,15 +1,15 @@
 <p align="center">
-  <img src="docs/art/banner.svg" alt="bo1-360-nx: from your console disc to a native PC program" width="100%">
+  <img src="docs/art/banner.svg" alt="Cold Boot: a console disc, brought in from the cold" width="100%">
 </p>
 
 <p align="center">
   <a href="https://github.com/raycekar/bo1-360-nx/actions/workflows/setup.yml"><img src="https://github.com/raycekar/bo1-360-nx/actions/workflows/setup.yml/badge.svg?branch=main" alt="Setup test"></a>
-  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-2dd4bf" alt="Windows 10 and 11">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-a78bfa" alt="License: GPL-3.0"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-f2a33a" alt="Windows 10 and 11">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-b3965e" alt="License: GPL-3.0"></a>
 </p>
 
 <p align="center">
-  <b>Call of Duty: Black Ops (Xbox 360), statically recompiled into a native Windows program.</b><br>
+  <b>Cold Boot is Call of Duty: Black Ops (Xbox 360), statically recompiled into a native Windows program.</b><br>
   You bring your own game files; your PC builds the rest.
 </p>
 
