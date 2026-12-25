@@ -22,7 +22,7 @@ import capstone
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, "app")
 IMAGE = os.path.join(ROOT, "work", "dump_tu18", "default_mp.image.bin")
-# The host tools (tools/build_host.sh); a worktree without its own build can point REXGLUE_BIN at another checkout's.
+# The host tools (tools/win/codegen.ps1, tools/build_host_linux.sh); a worktree without its own build can point REXGLUE_BIN at another checkout's.
 SDK_BIN = os.environ.get("REXGLUE_BIN") or os.path.join(ROOT, "sdk", "out", "win-amd64")
 OVERRIDES = os.path.join(APP, "overrides.toml")
 LOG = os.path.join(APP, "codegen_analyze.log")

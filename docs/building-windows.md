@@ -1,26 +1,33 @@
-# Building and testing on Windows (native)
+# Building and testing on Windows
 
-The Linux cross-build ([building.md](building.md)) still works; this page is the native Windows setup used since
-2026-11-27. A full build takes ~3 minutes on an 8-core laptop, an incremental one 5-60 s.
+The steps from nothing to a running game are in the [README](../README.md); this page has the details. Linux is not
+needed ([building.md](building.md) is the older cross-build from Linux).
 
 ## Layout
 
 ```
-<game>\                   game\  update\  user\  logs\   (the PC game folder, see building.md step 6)
-<game>\bo1zm.exe ...      deployed here by build.ps1 -Deploy
+<game>\                   game\  update\  user\  logs\   (the PC game folder)
+<game>\bo1zm.exe ...      put here by build.ps1 -Deploy
 <game>\dev\               "<dev>"
 <dev>\bo1-360-nx\         this repo
-<dev>\work\               load_tu11\ (default.xex, default_mp.xex), dump_tu11\, ff\, scripts\   (game-derived)
-<dev>\tools\llvm\         LLVM/Clang (20.x or newer; 23.1.5 used)
-<dev>\tools\cmake\        CMake 4.x
-<dev>\tools\ninja.exe
-<dev>\tools\xwin-sdk\     MSVC CRT + Windows SDK splat (see building.md "Tools"); copy it from a Linux
-                          splat with every case variant of the file names (Windows keeps one per name)
-<dev>\out\build-win-zm\   build folders
+<dev>\work\load_tu11\    default.xex, default.xexp, default_mp.xex, default_mp.xexp (codegen.ps1 copies them from game\)
+<dev>\tools\              llvm\ (23.1.5)  cmake\ (4.4.5)  ninja.exe (1.13.2)  xwin-sdk\ (Windows SDK 10.0.26100, CRT 14.44)
+<dev>\out\build-win-host\        the code generator (rexglue.exe) and xexdump.exe
+<dev>\out\build-win-zm\, -mp\    build folders
 ```
 
-`<dev>\bo1-360-nx\zm\generated\default` (and `mp\generated\default_mp`) come from codegen (building.md step 4); the
-code generator still runs on Linux.
+## Generate
+
+```
+.\tools\win\codegen.ps1 [zm|mp] [-Rebuild] [-Jobs N]
+```
+
+Writes `zm\generated\` and `mp\generated\` (never in git) and applies the fix-ups in `tools\` to them; logs:
+`zm\codegen.log`, `mp\codegen.log`. Without a target it does both. Run it again after a change in
+`zm\*.toml` / `mp\*.toml`, `tools\party_sites.txt` or `tools\party_widen.py`, so also after switching between `main`
+and `more-players`; with `-Rebuild` after a change in `sdk\src\codegen` or `sdk\src\rexglue`.
+
+A full build takes 3-10 minutes per game on an 8-core laptop, an incremental one 5-60 s.
 
 ## Build
 
