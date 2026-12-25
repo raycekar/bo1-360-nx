@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/art/banner.svg" alt="Cold Boot: a console disc, brought in from the cold" width="100%">
+  <img src="docs/art/banner.svg" alt="Port Ops I: a console disc, brought in from the cold" width="100%">
 </p>
 
 <p align="center">
@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <b>Cold Boot is Call of Duty: Black Ops (Xbox 360), statically recompiled into a native Windows program.</b><br>
+  <b>Port Ops I is an unofficial PC port of Call of Duty: Black Ops (Xbox 360), statically recompiled.</b><br>
   You bring your own game files; your PC builds the rest.
 </p>
 
