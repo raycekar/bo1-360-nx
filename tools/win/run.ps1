@@ -9,7 +9,7 @@ param(
   [switch]$Keep,
   [string]$Game = ''
 )
-if (-not $Game) { $Game = Split-Path -Parent (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path }
+. (Join-Path $PSScriptRoot 'layout.ps1')
 if (-not $Keep) { Get-Process "bo1$Target" -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1 }
 $before = @(Get-ChildItem "$Game\logs" -Filter "bo1$Target*.log" -ErrorAction SilentlyContinue).FullName
 $args = @("--input_script_pads=$Pads", "--input_script_pipe=$Pipe") + $Extra

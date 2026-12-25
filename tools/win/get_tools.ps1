@@ -1,20 +1,23 @@
-# Downloads the build tools into <dev>\tools (about 1 GB of downloads, 5 GB on disk): LLVM, CMake, Ninja, and the
-# Microsoft C++ runtime + Windows SDK files that xwin fetches from Microsoft. Tools already there are left alone.
-#   .\get_tools.ps1 -AcceptMicrosoftLicense
-# The switch means that you accept Microsoft's license for the C++ runtime and Windows SDK files:
+# Downloads the build tools into the project's tools folder (about 1.5 GB of downloads, 6 GB on disk): Python, LLVM,
+# CMake, Ninja, and the Microsoft C++ and Windows SDK files that xwin fetches from Microsoft. Nothing is installed in
+# Windows. Tools already there are left alone. setup.bat runs this.
+#   .\get_tools.ps1 [-Only python] -AcceptMicrosoftLicense
+# The switch means that you accept Microsoft's license for the C++ and Windows SDK files:
 # https://go.microsoft.com/fwlink/?LinkId=2086102
 # Versions are the ones this project is built and tested with; every download is checked against its SHA-256.
-param([switch]$AcceptMicrosoftLicense, [string]$Tools = '', [string]$XwinCache = '')
+param([switch]$AcceptMicrosoftLicense, [string]$ToolsDir = '', [string]$XwinCache = '', [string]$Only = '')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # much faster downloads
-if (-not $Tools) { $Tools = Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path 'tools' }
+. (Join-Path $PSScriptRoot 'layout.ps1')
+if ($ToolsDir) { $Tools = $ToolsDir }
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $tmp = Join-Path $Tools '_download'
 New-Item -ItemType Directory -Force $Tools, $tmp | Out-Null
 
 function Get-Archive($url, $sha256) {  # downloads, checks and unpacks; returns the unpacked folder
   $file = Join-Path $tmp (Split-Path -Leaf $url)
   if (-not (Test-Path $file) -or (Get-FileHash $file).Hash -ne $sha256) {
-    Write-Host "Downloading $url"
+    Write-Host "  downloading $(Split-Path -Leaf $url)"
     Invoke-WebRequest $url -OutFile $file -UseBasicParsing
   }
   if ((Get-FileHash $file).Hash -ne $sha256) { throw "wrong SHA-256: $file" }
@@ -25,6 +28,14 @@ function Get-Archive($url, $sha256) {  # downloads, checks and unpacks; returns 
   if ($LASTEXITCODE) { throw "cannot unpack $file" }
   $dir
 }
+
+if (-not (Test-Path "$Tools\python\python.exe")) {
+  $d = Get-Archive 'https://www.python.org/ftp/python/3.13.5/python-3.13.5-embed-amd64.zip' `
+    '7d2650fd9d1b9d002d4a315d5f354247fd6a44f30517c7ef577b08f57a0fb6d9'
+  Remove-Item "$d\*._pth"  # with it Python ignores the folders of the scripts it runs
+  Move-Item $d "$Tools\python"
+}
+if ($Only -eq 'python') { return }
 
 if (-not (Test-Path "$Tools\ninja.exe")) {
   $d = Get-Archive 'https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip' `
@@ -50,10 +61,11 @@ if (-not (Test-Path "$Tools\xwin-sdk\sdk\include\um\windows.h")) {
   if (Test-Path $s) { Remove-Item -Recurse -Force $s }
   # CMake's compiler check needs the debug libraries.
   # The default layout needs the right to make symlinks; this one does not. The folders are moved into place below.
-  & "$d\xwin-0.10.0-x86_64-pc-windows-msvc\xwin.exe" --accept-license --arch x86_64 --cache-dir $XwinCache `
-    --sdk-version 10.0.26100 splat --use-winsysroot-style --preserve-ms-arch-notation --disable-symlinks --include-debug-libs `
-    --copy --output $s
-  if ($LASTEXITCODE) { throw 'xwin failed' }
+  Write-Host '  downloading and unpacking the Microsoft files (several minutes)'
+  Invoke-Tool 'Getting the Microsoft files' "$d\xwin-0.10.0-x86_64-pc-windows-msvc\xwin.exe" @(
+    '--accept-license', '--log-level', 'warn', '--arch', 'x86_64', '--cache-dir', $XwinCache, '--sdk-version', '10.0.26100',
+    'splat', '--use-winsysroot-style', '--preserve-ms-arch-notation', '--disable-symlinks', '--include-debug-libs',
+    '--copy', '--output', $s)
   $crt = (Get-ChildItem "$s\VC\Tools\MSVC" -Directory | Select-Object -First 1).FullName
   $inc = (Get-ChildItem "$s\Windows Kits\10\Include" -Directory | Select-Object -First 1).FullName
   $lib = (Get-ChildItem "$s\Windows Kits\10\Lib" -Directory | Select-Object -First 1).FullName
@@ -67,4 +79,4 @@ if (-not (Test-Path "$Tools\xwin-sdk\sdk\include\um\windows.h")) {
   Move-Item "$lib\ucrt\x64" "$o\sdk\lib\ucrt\x86_64"
 }
 Remove-Item -Recurse -Force $tmp
-Write-Host "Build tools are ready in $Tools"
+Write-Host "  build tools are ready in $Tools"

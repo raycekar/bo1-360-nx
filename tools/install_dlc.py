@@ -95,6 +95,34 @@ def copy_file(stfs, entry, dst):
     os.replace(tmp, dst)
 
 
+def install_files(stfs, path, keep, root):
+    """Unpacks the files into the runtime's content layout and writes the package's header file."""
+    name = os.path.basename(path)
+    dst_dir = os.path.join(root, f"{MARKETPLACE:08X}", name)
+    os.makedirs(dst_dir, exist_ok=True)
+    for e in keep:
+        dst = os.path.join(dst_dir, *e["path"].split("/"))
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if os.path.isfile(dst) and os.path.getsize(dst) == e["size"]:
+            continue
+        copy_file(stfs, e, dst)
+    header_dir = os.path.join(root, "Headers", f"{MARKETPLACE:08X}")
+    os.makedirs(header_dir, exist_ok=True)
+    mask = license_mask(path)
+    with open(os.path.join(header_dir, name + ".header"), "wb") as f:
+        f.write(header_bytes(name, stfs.display_name))
+        if mask:
+            f.write(struct.pack("<I", mask))
+
+
+def install_package(path, out, include_multiplayer=False):
+    """Installs one DLC package in English; returns its name. For tools/import_game.py."""
+    stfs = Stfs(path)
+    keep = [e for e in stfs.entries() if not e["dir"] and wanted(e["name"], False, include_multiplayer)]
+    install_files(stfs, path, keep, os.path.join(out, "0000000000000000", f"{TITLE_ID:08X}"))
+    return stfs.display_name
+
+
 def data_dir():
     """The data folder: $BO2_DATA, else the path in bo2_data.txt at the repository's root, else <root>/data. Git Bash
     exports Windows paths as /e/..., which Windows Python cannot open, so those are turned back into E:/..."""
@@ -155,7 +183,6 @@ def main():
         if not a.all and not a.multiplayer and has_ids and not zombies:
             print(f"skip '{stfs.display_name}' ({name}): multiplayer only")
             continue
-        dst_dir = os.path.join(root, f"{MARKETPLACE:08X}", name)
         size = sum(e["size"] for e in keep)
         print(f"'{stfs.display_name}' ({name}): {len(keep)} of {len(files)} files, {size / 2**20:.0f} MB")
         if a.list:
@@ -163,20 +190,7 @@ def main():
                 print(f"  {e['path']} ({e['size']} bytes)")
             total += size
             continue
-        os.makedirs(dst_dir, exist_ok=True)
-        for e in keep:
-            dst = os.path.join(dst_dir, *e["path"].split("/"))
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            if os.path.isfile(dst) and os.path.getsize(dst) == e["size"]:
-                continue
-            copy_file(stfs, e, dst)
-        header_dir = os.path.join(root, "Headers", f"{MARKETPLACE:08X}")
-        os.makedirs(header_dir, exist_ok=True)
-        mask = license_mask(path)
-        with open(os.path.join(header_dir, name + ".header"), "wb") as f:
-            f.write(header_bytes(name, stfs.display_name))
-            if mask:
-                f.write(struct.pack("<I", mask))
+        install_files(stfs, path, keep, root)
         total += size
     verb = "selected" if a.list else "installed"
     print(f"{verb} {total / 2**30:.2f} GB into {root}")

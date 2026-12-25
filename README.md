@@ -7,75 +7,30 @@ players in split screen) and Multiplayer.
 > **No game data is included.** You need your own Xbox 360 disc image of Black Ops, its Title Update 11 package and
 > (optionally) your DLC packages. Everything game-derived is made on your machine from your files and stays there.
 
-## What you need
+## Setup
 
-- **Windows 10/11 x64** with a DirectX 12 GPU and the
-  [Microsoft Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
-- **Git** and **Python 3** (nothing to install with pip).
-- About **25 GB** of free disk space, with the extracted game.
-- **Your game files**: the Black Ops disc image (`.iso`), the Title Update 11 package (`tu00000003_00000000`) and,
-  if you have them, the DLC packages.
+1. **Download** this project: green **Code** button > **Download ZIP**, and unzip it into a short path such as
+   `C:\BlackOpsPort`.
+2. **Put your game files** in the `game_files` folder:
+   - the Black Ops disc: the `.iso`, or the folder extracted from it
+   - Title Update 11: the `tu00000003_00000000` file, or the files extracted from it
+   - optional: your DLC packages
+3. **Double-click `setup.bat`** and answer its one question (Microsoft's license for the build tools).
 
-Everything else is downloaded by the scripts below.
+After 30-60 minutes, start the game with **Play Zombies** or **Play Multiplayer** in the same folder.
 
-## Folder layout
+You need Windows 10 or 11 (64-bit), a DirectX 12 graphics card, an internet connection and about 25 GB of free disk
+space. The tools it downloads stay inside the project's folder; only the Microsoft Visual C++ runtime is installed in
+Windows, if your PC does not have it. If something goes wrong, the window says what; run `setup.bat` again and it goes
+on from there. If Windows warns about `setup.bat` because it came from the internet, choose to run it anyway.
 
-`<game>` is any folder, for example `D:\BlackOps`. Keep the names `dev` and `bo1-360-nx`.
-
-```
-<game>\                 game\  update\  user\   (your files)   + bo1zm.exe, bo1mp.exe after the build
-<game>\dev\bo1-360-nx\  this repo
-<game>\dev\tools\       build tools (step 3)
-<game>\dev\work\        game code used by the code generator (filled in by step 4)
-<game>\dev\out\         build folders
-```
-
-## Steps
-
-In PowerShell. If Windows blocks the scripts, first run `Set-ExecutionPolicy -Scope Process Bypass`.
-
-1. **Get the code**, from the `<game>` folder:
-   ```powershell
-   git clone https://github.com/raycekar/bo1-360-nx.git dev\bo1-360-nx
-   cd dev\bo1-360-nx
-   ```
-2. **Extract your game files.** Skip this if you already have the `game`, `update` and `user` folders: copy them
-   into `<game>`.
-   ```powershell
-   python tools\xiso_extract.py <disc.iso> ..\..\game
-   python tools\inspect\stfs_extract.py <TU11 package> --out ..\..\update
-   Move-Item ..\..\update\*.xexp ..\..\game
-   python tools\install_dlc.py <folder with the DLC packages> --out ..\..\user --multiplayer   # only with DLC
-   ```
-   `default.xexp` and `default_mp.xexp` must be in `game\`, beside `default.xex` and `default_mp.xex`.
-3. **Get the build tools** (LLVM, CMake, Ninja, Microsoft C++ runtime and Windows SDK files). The switch accepts
-   Microsoft's license for those files.
-   ```powershell
-   .\tools\win\get_tools.ps1 -AcceptMicrosoftLicense
-   ```
-4. **Generate the C++ code** from your game files (the first run also downloads the SDK's libraries and builds the
-   code generator):
-   ```powershell
-   .\tools\win\codegen.ps1
-   ```
-5. **Build** Zombies and Multiplayer and copy them to `<game>`:
-   ```powershell
-   .\tools\win\build.ps1 zm -Deploy
-   .\tools\win\build.ps1 mp -Deploy
-   ```
-6. **Play**: `<game>\bo1zm.exe` (Zombies) or `<game>\bo1mp.exe` (Multiplayer). Settings are optional: copy
-   `tools\pc\bo1zm.toml` / `bo1mp.toml` beside the exe and edit them.
-
-**Later:** after changing the code only step 5 is needed. After switching branches, or a pull that changes `tools\`,
-`sdk\` or a `.toml` in `zm\` or `mp\`, run step 4 again first (add `-Rebuild` when `sdk\` changed).
-
-**Branches:** `main` is the 4-player split-screen build. `more-players` adds up to 8 players in Zombies over System
-Link (experimental).
-
-More on building and the test tools: [docs/building-windows.md](docs/building-windows.md). Cross-build from Linux:
-[docs/building.md](docs/building.md).
+**Update to a newer version:** unzip it over the old folder and run `setup.bat` again.
 
 ## More
+
+Building by hand, test tools and the development setup: [docs/building-windows.md](docs/building-windows.md).
+Cross-build from Linux: [docs/building.md](docs/building.md). The `more-players` branch adds up to 8 players in
+Zombies over System Link (experimental).
 
 Status, playing, System Link and credits: [docs/status.md](docs/status.md). Settings and findings:
 [docs/pc-port-notes.md](docs/pc-port-notes.md).

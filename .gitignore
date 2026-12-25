@@ -81,3 +81,12 @@ console_id.txt
 user/
 user2/
 logs/
+
+# setup.bat: your game files, the finished game, tools and build folders
+/game_files/*
+!/game_files/PUT YOUR GAME FILES HERE.txt
+/BlackOps/
+/build/
+/*.lnk
+/zm/bo1zm_local.toml
+/mp/bo1mp_local.toml

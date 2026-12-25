@@ -1,0 +1,10 @@
+Put your own Xbox 360 "Call of Duty: Black Ops" files in this folder, then double-click setup.bat (one folder up).
+
+Needed:
+  1. The game disc: the .iso file, or a folder with the files extracted from it.
+  2. Title Update 11: the file named like  tu00000003_00000000 , or the files extracted from it.
+Optional:
+  3. The DLC map packs: the files with long names of letters and digits.
+
+Names and subfolders do not matter: setup.bat looks through everything here. .zip, .7z and .rar files are fine if your
+Windows can open them. Your files are not changed.
