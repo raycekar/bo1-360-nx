@@ -76,7 +76,7 @@ Write-Host ''
 # --- Can it work here?
 if (-not [Environment]::Is64BitOperatingSystem) { Stop-Setup 'This needs 64-bit Windows 10 or 11.' }
 if ($Root.Length -gt 80) { Stop-Setup "The project's folder path is too long for the build tools:`n$Root`nMove the folder somewhere shorter, for example C:\BlackOpsPort, and run setup.bat again." }
-if ($Root -match '[^\x20-\x7E]|[%!&^;'']') { Stop-Setup "The project's folder path has characters the build tools cannot handle:`n$Root`nMove the folder, for example to C:\BlackOpsPort, and run setup.bat again." }
+if ($Root -match '[^\x20-\x7E]|[%!&^;,#$=''\[\]]|^\\') { Stop-Setup "The project's folder path has characters the build tools cannot handle:`n$Root`nMove the folder, for example to C:\BlackOpsPort, and run setup.bat again." }
 
 # --- The game files, checked before anything big is downloaded
 Invoke-Script 'Preparing' 'python' 'get_tools.ps1' '-Only python'
@@ -94,7 +94,7 @@ if ($code) {
 
 $need = 12
 if (-not (Test-Path "$Game\game\default.xex")) { $need += 12 }
-if (Test-Path "$Tools\xwin-sdk\sdk\include\um\windows.h") { $need = 4 }
+if (Test-Path "$Tools\xwin-sdk\sdk\include\um\windows.h") { $need -= 8 }
 $free = [Math]::Floor(([IO.DriveInfo]::new([IO.Path]::GetPathRoot($Root))).AvailableFreeSpace / 1GB)
 if ($free -lt $need) { Stop-Setup "Not enough free disk space: about $need GB needed, $free GB free." }
 if ($CheckOnly) { Write-Host ''; Write-Host 'Everything needed is there.' -ForegroundColor Green; exit 0 }
@@ -102,7 +102,7 @@ if ($CheckOnly) { Write-Host ''; Write-Host 'Everything needed is there.' -Foreg
 # --- The only question
 if (-not (Test-Path "$Tools\xwin-sdk\sdk\include\um\windows.h") -and -not $AcceptMicrosoftLicense) {
   Write-Host ''
-  Write-Host 'To build the game, this downloads free tools (about 1.5 GB) into this folder. Nothing is installed in Windows.'
+  Write-Host 'To build the game, this downloads free tools (about 1.5 GB) into this folder.'
   Write-Host 'Some of them are Microsoft C++ and Windows SDK files, under this license:'
   Write-Host '  https://go.microsoft.com/fwlink/?LinkId=2086102'
   $answer = Read-Host 'Do you accept Microsoft''s license? (Y/N)'
@@ -110,6 +110,20 @@ if (-not (Test-Path "$Tools\xwin-sdk\sdk\include\um\windows.h") -and -not $Accep
   Write-Host ''
   Write-Host 'That was the only question. The rest takes about 30 to 60 minutes; you can leave it alone.' -ForegroundColor Green
   Write-Host ''
+}
+
+# --- Microsoft's C++ runtime, needed by the code generator and the game; on most PCs it is there already
+$vc = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64' -ErrorAction SilentlyContinue
+if (-not $vc -or $vc.Installed -ne 1 -or $vc.Minor -lt 40) {
+  Write-Host 'Installing the Microsoft Visual C++ runtime (Windows asks for permission)' -ForegroundColor Cyan
+  New-Item -ItemType Directory -Force "$Dev\work" | Out-Null
+  $exe = "$Dev\work\vc_redist.x64.exe"
+  try { Get-File 'https://aka.ms/vs/17/release/vc_redist.x64.exe' $exe } catch { Stop-Setup "$_`nCheck the internet connection and run setup.bat again." }
+  $sig = Get-AuthenticodeSignature $exe
+  if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { Stop-Setup "The downloaded runtime is not signed by Microsoft: $exe" }
+  $code = 1
+  try { $code = (Start-Process $exe '/install /passive /norestart' -Wait -PassThru).ExitCode } catch { }
+  if ($code -notin 0, 1638, 3010) { Stop-Setup "The Microsoft Visual C++ runtime was not installed, and the game needs it. Run setup.bat again and allow it, or install it yourself:`n$exe" }
 }
 
 # --- Everything else
@@ -132,17 +146,6 @@ Invoke-Script 'Building Zombies (2 of 3)' 'build-zm' 'build.ps1' "zm -Deploy -Ma
 Invoke-Script 'Building Multiplayer (3 of 3)' 'build-mp' 'build.ps1' "mp -Deploy -March $march"
 foreach ($n in 'bo1zm', 'bo1mp') {
   if (-not (Test-Path "$Game\$n.toml")) { Copy-Item "$Root\tools\pc\$n.toml" "$Game\$n.toml" }
-}
-
-# --- The runtime the game needs; on most PCs it is there already
-$vc = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64' -ErrorAction SilentlyContinue
-if (-not $vc -or $vc.Installed -ne 1 -or $vc.Minor -lt 40) {
-  Write-Host 'Installing the Microsoft Visual C++ runtime (Windows asks for permission)' -ForegroundColor Cyan
-  $exe = "$Dev\work\vc_redist.x64.exe"
-  Invoke-WebRequest 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $exe -UseBasicParsing
-  $sig = Get-AuthenticodeSignature $exe
-  if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { Stop-Setup "The downloaded runtime is not signed by Microsoft: $exe" }
-  try { Start-Process $exe '/install /passive /norestart' -Wait } catch { Write-Host "  not installed; the game needs it: $exe" -ForegroundColor Yellow }
 }
 
 if (-not $NoShortcuts) {

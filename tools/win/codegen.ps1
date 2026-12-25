@@ -29,7 +29,8 @@ foreach ($t in $targets) {
     if (Test-Path "$load\$f") { continue }
     $from = "$Game\game\$f", "$Game\update\$f" | Where-Object { Test-Path $_ } | Select-Object -First 1
     if (-not $from) { throw "$f not found in $load, $Game\game or $Game\update" }
-    Copy-Item $from $load
+    Copy-Item $from "$load\$f.part"
+    Move-Item "$load\$f.part" "$load\$f"
   }
 }
 

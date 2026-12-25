@@ -11,6 +11,7 @@ Derived from GPL-3.0 code; modified for bo2-zm-nx in 2026.
 import concurrent.futures
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -43,6 +44,8 @@ SUBMODULES = {  # folder in sdk/thirdparty: (GitHub repository, commit), as pinn
                                 '1d8f600fd424278486eade7ed3e877c99f0846b1'),
     'xxHash': ('Cyan4973/xxHash', 'e626a72bc2321cd320e953a0ccf1584cad60f363'),
 }
+# On a new Windows, Python may not know the site's certificate yet; Windows' own curl gets it.
+CURL = os.path.join(os.environ.get('SystemRoot', ''), 'System32', 'curl.exe')
 # Not needed by any build, with file names too long for Windows in an ordinary download folder.
 SKIP = ('vulkan-loader/tests/framework/data/',)
 
@@ -53,14 +56,17 @@ def download(repo, commit, folder):
         return path
     for attempt in range(4):
         try:
-            with urllib.request.urlopen(f'https://codeload.github.com/{repo}/zip/{commit}', timeout=60) as r, \
-                    open(path + '.part', 'wb') as f:
-                shutil.copyfileobj(r, f, 1 << 20)
+            url = f'https://codeload.github.com/{repo}/zip/{commit}'
+            if os.path.isfile(CURL):
+                subprocess.run([CURL, '-fsSL', '-o', path + '.part', url], check=True)
+            else:
+                with urllib.request.urlopen(url, timeout=60) as r, open(path + '.part', 'wb') as f:
+                    shutil.copyfileobj(r, f, 1 << 20)
             with zipfile.ZipFile(path + '.part') as z:
                 z.namelist()
             os.replace(path + '.part', path)
             return path
-        except (OSError, zipfile.BadZipFile) as e:
+        except (OSError, subprocess.CalledProcessError, zipfile.BadZipFile) as e:
             if attempt == 3:
                 raise SystemExit(f'Download failed: {repo}: {e}')
             time.sleep(3 * (attempt + 1))

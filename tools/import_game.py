@@ -127,7 +127,7 @@ class Found:
     def add_image(self, path):
         try:
             disc = Disc(path)
-        except (SystemExit, OSError):
+        except (SystemExit, Exception):
             self.notes.append(f'Not an Xbox 360 disc image: {path}')
             return
         if 'default.xex' in disc.files and 'default_mp.xex' in disc.files:
@@ -253,6 +253,8 @@ def main():
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     game, update, user = (os.path.join(a.game, n) for n in ('game', 'update', 'user'))
 
+    if not os.path.isdir(a.source):
+        raise Problem(f'The folder does not exist: {a.source}')
     done = ready(a.game)
     found = Found()
     found.scan(a.source)

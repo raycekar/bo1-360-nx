@@ -1,7 +1,7 @@
 # Folders and helpers for the scripts beside this one (dot-sourced). Works in Windows PowerShell 5.1 and PowerShell 7.
 #   Downloaded project (setup.bat):  <repo>\build = $Dev (tools\ work\ out\ logs\), <repo>\BlackOps = $Game
 #   Development folder:              <game>\dev\bo1-360-nx = the repo, <game>\dev = $Dev (docs\building-windows.md)
-$Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$Root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $Parent = Split-Path -Parent $Root
 if ((Split-Path -Leaf $Parent) -eq 'dev' -and (Test-Path "$Parent\tools\llvm")) {
   $Dev = $Parent
@@ -27,6 +27,10 @@ function Invoke-Tool {  # runs a program; output and errors as plain text (5.1 t
   $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
   try { & $Exe @Arguments 2>&1 | ForEach-Object { "$_" } } finally { $ErrorActionPreference = $old }
   if ($LASTEXITCODE) { throw "$What failed" }
+}
+
+function Get-File([string]$Url, [string]$File) {  # curl is part of Windows 10 and 11
+  Invoke-Tool "Downloading $Url" "$env:SystemRoot\System32\curl.exe" @('-fsSL', '--retry', '5', '--retry-delay', '3', '-o', $File, $Url)
 }
 
 function ConvertTo-Slash([string]$Path) { $Path -replace '\\', '/' }

@@ -109,10 +109,12 @@ def install_files(stfs, path, keep, root):
     header_dir = os.path.join(root, "Headers", f"{MARKETPLACE:08X}")
     os.makedirs(header_dir, exist_ok=True)
     mask = license_mask(path)
-    with open(os.path.join(header_dir, name + ".header"), "wb") as f:
+    header = os.path.join(header_dir, name + ".header")
+    with open(header + ".part", "wb") as f:  # replaced, not overwritten: it can be a hard link to the user's own file
         f.write(header_bytes(name, stfs.display_name))
         if mask:
             f.write(struct.pack("<I", mask))
+    os.replace(header + ".part", header)
 
 
 def install_package(path, out, include_multiplayer=False):

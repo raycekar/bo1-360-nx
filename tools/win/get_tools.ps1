@@ -18,14 +18,19 @@ function Get-Archive($url, $sha256) {  # downloads, checks and unpacks; returns 
   $file = Join-Path $tmp (Split-Path -Leaf $url)
   if (-not (Test-Path $file) -or (Get-FileHash $file).Hash -ne $sha256) {
     Write-Host "  downloading $(Split-Path -Leaf $url)"
-    Invoke-WebRequest $url -OutFile $file -UseBasicParsing
+    Get-File $url $file
   }
   if ((Get-FileHash $file).Hash -ne $sha256) { throw "wrong SHA-256: $file" }
-  $dir = "$file.d"
+  $dir = "$tmp\x"  # short: LLVM has long paths, and Windows stops at 260 characters
   if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
   New-Item -ItemType Directory $dir | Out-Null
-  & "$env:SystemRoot\System32\tar.exe" -xf $file -C $dir
-  if ($LASTEXITCODE) { throw "cannot unpack $file" }
+  if ($file -like '*.xz') {  # Windows 10's tar cannot read these
+    Write-Host "  unpacking $(Split-Path -Leaf $file) (a few minutes)"
+    Invoke-Tool "Unpacking $file" (Get-Python) @('-I', '-c',
+      "import sys, tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2], filter='tar')", $file, $dir)
+  } else {
+    Invoke-Tool "Unpacking $file" "$env:SystemRoot\System32\tar.exe" @('-xf', $file, '-C', $dir)
+  }
   $dir
 }
 
@@ -69,14 +74,16 @@ if (-not (Test-Path "$Tools\xwin-sdk\sdk\include\um\windows.h")) {
   $crt = (Get-ChildItem "$s\VC\Tools\MSVC" -Directory | Select-Object -First 1).FullName
   $inc = (Get-ChildItem "$s\Windows Kits\10\Include" -Directory | Select-Object -First 1).FullName
   $lib = (Get-ChildItem "$s\Windows Kits\10\Lib" -Directory | Select-Object -First 1).FullName
-  $o = "$Tools\xwin-sdk"
-  if (Test-Path $o) { throw "$o is incomplete: delete it and run this again" }
+  $o = "$tmp\xwin-sdk"  # moved into place when complete
+  if (Test-Path $o) { Remove-Item -Recurse -Force $o }
   New-Item -ItemType Directory "$o\crt\lib", "$o\sdk\lib\um", "$o\sdk\lib\ucrt" | Out-Null
   Move-Item "$crt\include" "$o\crt\include"
   Move-Item "$crt\lib\x64" "$o\crt\lib\x86_64"
   Move-Item $inc "$o\sdk\include"
   Move-Item "$lib\um\x64" "$o\sdk\lib\um\x86_64"
   Move-Item "$lib\ucrt\x64" "$o\sdk\lib\ucrt\x86_64"
+  if (Test-Path "$Tools\xwin-sdk") { Remove-Item -Recurse -Force "$Tools\xwin-sdk" }
+  Move-Item $o "$Tools\xwin-sdk"
 }
 Remove-Item -Recurse -Force $tmp
 Write-Host "  build tools are ready in $Tools"
