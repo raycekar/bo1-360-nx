@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/raycekar/bo1-360-nx/actions/workflows/setup.yml"><img src="https://github.com/raycekar/bo1-360-nx/actions/workflows/setup.yml/badge.svg?branch=main" alt="Setup test"></a>
+  <a href="https://github.com/raycekar/port-ops-1/actions/workflows/setup.yml"><img src="https://github.com/raycekar/port-ops-1/actions/workflows/setup.yml/badge.svg?branch=main" alt="Setup test"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-f2a33a" alt="Windows 10 and 11">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-b3965e" alt="License: GPL-3.0"></a>
 </p>
