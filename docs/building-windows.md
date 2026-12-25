@@ -11,6 +11,13 @@
 | `codegen.ps1` | the SDK's libraries, the code generator, then `zm\generated\` and `mp\generated\` |
 | `build.ps1` | builds one game and copies it to the game folder |
 
+## Test on GitHub
+
+`.github\workflows\setup.yml` runs `setup.bat -WithoutGame` on a clean Windows PC of GitHub's: weekly, after changes to
+the setup or the engine, and by hand (Actions > Setup test > Run workflow). It downloads everything, builds the code
+generator and the engine, and tests the game file detection with made-up files (`tools\tests\test_import.py`). It cannot
+convert or build the games. Nothing it builds is kept or published.
+
 ## Layout
 
 `tools\win\layout.ps1` decides it. In a downloaded or cloned project everything is inside the project's folder:

@@ -1,8 +1,9 @@
 # From your own game files to a playable game; setup.bat in the project's main folder starts this.
 #   setup.bat [-AcceptMicrosoftLicense] [-CheckOnly] [-NoShortcuts]
+#   setup.bat -WithoutGame   everything that works without game files; for the test on GitHub (.github\workflows)
 # Steps that are done are skipped, so after an error or a restart just run it again. Everything stays in the project's
 # folder: game_files\ (yours, not changed), BlackOps\ (the game), build\ (tools, build files, logs).
-param([switch]$AcceptMicrosoftLicense, [switch]$CheckOnly, [switch]$NoShortcuts)
+param([switch]$AcceptMicrosoftLicense, [switch]$CheckOnly, [switch]$NoShortcuts, [switch]$WithoutGame)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $Game = ''
@@ -82,6 +83,7 @@ if ($Root -match '[^\x20-\x7E]|[%!&^;,#$=''\[\]]|^\\') { Stop-Setup "The project
 Invoke-Script 'Preparing' 'python' 'get_tools.ps1' '-Only python'
 $python = Get-Python
 $import = "-I `"$Root\tools\import_game.py`" `"$Files`" `"$Game`" --unpack `"$Dev\work\unpacked`""
+if (-not $WithoutGame) {
 Write-Host 'Checking your game files' -ForegroundColor Cyan
 $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 $report = & $python -I "$Root\tools\import_game.py" $Files $Game --unpack "$Dev\work\unpacked" --check 2>&1 | ForEach-Object { "  $_" }
@@ -91,9 +93,10 @@ if ($code) {
   if (-not $CheckOnly) { Start-Process explorer.exe "`"$Files`"" }
   Stop-Setup "Put the missing files in this folder and run setup.bat again:`n$Files"
 }
+}
 
 $need = 12
-if (-not (Test-Path "$Game\game\default.xex")) { $need += 12 }
+if (-not $WithoutGame -and -not (Test-Path "$Game\game\default.xex")) { $need += 12 }
 if (Test-Path "$Tools\xwin-sdk\sdk\include\um\windows.h") { $need -= 8 }
 $free = [Math]::Floor(([IO.DriveInfo]::new([IO.Path]::GetPathRoot($Root))).AvailableFreeSpace / 1GB)
 if ($free -lt $need) { Stop-Setup "Not enough free disk space: about $need GB needed, $free GB free." }
@@ -127,8 +130,13 @@ if (-not $vc -or $vc.Installed -ne 1 -or $vc.Minor -lt 40) {
 }
 
 # --- Everything else
-Invoke-Step 'Copying the game files' 'import' $python $import
+if (-not $WithoutGame) { Invoke-Step 'Copying the game files' 'import' $python $import }
 Invoke-Script 'Getting the build tools' 'tools' 'get_tools.ps1' '-AcceptMicrosoftLicense'
+if ($WithoutGame) {
+  Invoke-Script 'Building the code generator and the engine' 'codegen' 'codegen.ps1' '-WithoutGame'
+  Write-Host 'Everything that works without game files is fine.' -ForegroundColor Green
+  exit 0
+}
 New-Item -ItemType Directory -Force "$Dev\work" | Out-Null
 Update-ChangedFiles "$Dev\work\sources.txt"
 $stamp = "$Dev\work\codegen.stamp"  # what the generated code was made from

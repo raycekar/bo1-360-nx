@@ -3,6 +3,7 @@
 # First run: downloads the SDK's third-party sources and builds the code generator (rexglue.exe, xexdump.exe).
 #   -Jobs N         compile jobs (default: logical CPUs - 2, less with little memory)
 #   -Rebuild        build the code generator again (after a change in sdk\src\codegen or sdk\src\rexglue)
+#   -WithoutGame    only build the generator and the engine's DLLs, to test the build on a PC without game files
 # Input:  <dev>\work\load_tu11\default.xex, default.xexp (Zombies), default_mp.xex, default_mp.xexp (Multiplayer).
 #         Missing ones are copied from <game>\game or <game>\update.   Folders: layout.ps1
 # Output: zm\generated\, mp\generated\ (never in git).
@@ -10,6 +11,7 @@ param(
   [ValidateSet('all', 'zm', 'mp')][string]$Target = 'all',
   [int]$Jobs = 0,
   [switch]$Rebuild,
+  [switch]$WithoutGame,
   [string]$Game = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -24,6 +26,7 @@ $xex = @{ zm = 'default'; mp = 'default_mp' }
 # 1. Game code: the executable from the disc and its Title Update 11 patch.
 $load = Join-Path $Dev 'work\load_tu11'
 New-Item -ItemType Directory -Force $load | Out-Null
+if ($WithoutGame) { $targets = @() }
 foreach ($t in $targets) {
   foreach ($f in "$($xex[$t]).xex", "$($xex[$t]).xexp") {
     if (Test-Path "$load\$f") { continue }
@@ -57,6 +60,14 @@ if ($Rebuild -or -not (Test-Path $gen)) {
   }
   cmake --build $out --target rexglue xexdump -j $Jobs
   if ($LASTEXITCODE) { throw 'building the code generator failed' }
+}
+
+if ($WithoutGame) {
+  cmake --build $out --target rexruntime rexgpu-xenos -j $Jobs
+  if ($LASTEXITCODE) { throw 'building the engine failed' }
+  Invoke-Tool 'Starting the code generator' $gen @('--help') | Select-Object -First 3
+  Write-Host 'Built the code generator and the engine'
+  return
 }
 
 # 3. Generate, then the fix-ups on the generated code.

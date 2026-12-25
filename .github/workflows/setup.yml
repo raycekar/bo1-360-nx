@@ -1,0 +1,62 @@
+# Runs setup.bat on a clean Windows PC, as far as that goes without game files: every download, the code generator, the
+# engine, and the game file detection with made-up files. Only a test: nothing it builds is kept or published.
+name: Setup test
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 5 * * 1'  # weekly, to notice downloads that stopped working
+  push:
+    branches: [main]
+    paths: ['setup.bat', 'cmake/**', 'sdk/**', 'tools/**', '.github/workflows/setup.yml']
+permissions:
+  contents: read
+concurrency:
+  group: setup-test
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: cmd
+env:
+  BO1_NO_PAUSE: '1'
+jobs:
+  setup:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: my download  # a space, as people's folders have
+          persist-credentials: false
+      # Only what Windows itself has: the runner's own compilers, Python and Git must not help.
+      - name: Without game files, setup says what is missing
+        working-directory: my download
+        run: |
+          set "PATH=%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\WindowsPowerShell\v1.0"
+          call setup.bat -CheckOnly > out.txt
+          if not errorlevel 1 exit /b 1
+          type out.txt
+          findstr /c:"The game disc was not found" out.txt || exit /b 1
+          findstr /c:"Title Update 11 was not found" out.txt || exit /b 1
+      - name: Made-up game files are found, checked and laid out
+        working-directory: my download
+        run: build\tools\python\python.exe -I tools\tests\test_import.py
+      - name: Downloads, code generator, engine
+        working-directory: my download
+        run: |
+          set "PATH=%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\WindowsPowerShell\v1.0"
+          call setup.bat -WithoutGame -AcceptMicrosoftLicense
+      - name: A second run has nothing left to do
+        working-directory: my download
+        timeout-minutes: 5
+        run: |
+          set "PATH=%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\WindowsPowerShell\v1.0"
+          call setup.bat -WithoutGame
+      - name: Logs
+        if: always()
+        shell: powershell
+        working-directory: my download
+        run: |
+          Get-PSDrive C, D | Format-Table Name, @{ n = 'FreeGB'; e = { [int]($_.Free / 1GB) } }
+          Get-ChildItem build, build\tools -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+            '{0,7:N0} MB  {1}' -f ((Get-ChildItem $_.FullName -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), $_.Name }
+          foreach ($f in Get-ChildItem build\logs -File -ErrorAction SilentlyContinue | Where-Object Length) { "=== $($f.Name)"; Get-Content $f.FullName -Tail 60 }
